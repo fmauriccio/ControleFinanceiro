@@ -807,10 +807,14 @@
         <select class="form-select" id="despesaPessoa"><option value="Família">Família</option></select>
       </div>
     </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Começa em</label><input type="month" class="form-input" id="despesaMes"></div>
+      <div class="form-group"><label class="form-label">Dia do vencimento</label><input type="number" class="form-input" id="despesaDia" min="1" max="31" placeholder="Opcional"></div>
+    </div>
     <div id="despesaMesesGroup" style="display:none;" class="form-group">
       <label class="form-label" style="display:flex;align-items:center;gap:6px;">
         Duração
-        <span style="font-size:10px;color:var(--text-muted);font-weight:400;">(quantos meses restam, incluindo o atual)</span>
+        <span style="font-size:10px;color:var(--text-muted);font-weight:400;">(total de meses, a partir do início)</span>
       </label>
       <input type="number" class="form-input" id="despesaMeses" placeholder="Ex: 6" min="1" max="120" oninput="atualizarPreviewMeses()">
       <div id="despesaMesesPreview" style="display:none; margin-top:8px; font-size:12px; color:var(--text-muted); background:rgba(168,85,247,.08); border:1px solid rgba(168,85,247,.2); border-radius:8px; padding:10px 12px; line-height:1.6;"></div>
@@ -1204,7 +1208,7 @@ let state = {
   compras:      [],
   metas:        [],
   rendasExtras: [],
-  currentMonth: localStorage.getItem('ff_month') || hojeLocal().slice(0,7)
+  currentMonth: hojeLocal().slice(0,7)
 };
 
 // Estado local (não vai para o banco)
@@ -1230,11 +1234,11 @@ function saveCats() { localStorage.setItem('ff_cats', JSON.stringify(categoriasC
 const limpo = v => typeof v === 'string' ? v.replace(/[<>"'`]/g, c => ({'<':'‹','>':'›','"':'”',"'":'’','`':'’'}[c])) : v;
 const fromDBbruto = {
   rendaExtra: r => ({ id:r.id, desc:r.descricao, valor:r.valor, pessoa:r.pessoa, tipo:r.tipo, meses:r.meses||1, mes:r.mes }),
-  despesa: r => ({ id:r.id, desc:r.descricao, valor:r.valor, categoria:r.categoria, tipo:r.tipo, pessoa:r.pessoa, grupo:r.grupo, mes:r.mes, meses:r.meses||null }),
+  despesa: r => ({ id:r.id, desc:r.descricao, valor:r.valor, categoria:r.categoria, tipo:r.tipo, pessoa:r.pessoa, grupo:r.grupo, mes:r.mes, meses:r.meses||null, temDia:'dia_venc' in r, diaVenc:r.dia_venc }),
   cartao:  r => ({ id:r.id, nome:r.nome, limite:r.limite, cor:r.cor, melhorDia:r.melhor_dia, vencimento:r.vencimento, diasAntes:r.dias_antes||7 }),
   compra:  r => ({ id:r.id, desc:r.descricao, valor:r.valor, cartaoId:r.cartao_id, categoria:r.categoria, tipo:r.tipo, parcelas:r.parcelas, mesInicio:r.mes_inicio, valorParcela:r.valor_parcela, dataCompra:r.data_compra||null }),
   meta:    r => ({ id:r.id, nome:r.nome, emoji:r.emoji, valor:r.valor, atual:r.atual, data:r.data_limite }),
-  membro:  r => ({ id:r.id, nome:r.nome, emoji:r.emoji, salario:r.salario, extras:r.extras })
+  membro:  r => ({ id:r.id, nome:r.nome, emoji:r.emoji, salario:r.salario, extras:r.extras, historico:r.historico })
 };
 
 const fromDB = Object.fromEntries(Object.entries(fromDBbruto).map(([k, f]) =>
@@ -1242,11 +1246,11 @@ const fromDB = Object.fromEntries(Object.entries(fromDBbruto).map(([k, f]) =>
 
 const toDB = {
   rendaExtra: r => ({ id:r.id, descricao:r.desc, valor:r.valor, pessoa:r.pessoa, tipo:r.tipo, meses:r.meses||1, mes:r.mes }),
-  despesa: d => ({ id:d.id, descricao:d.desc, valor:d.valor, categoria:d.categoria, tipo:d.tipo, pessoa:d.pessoa, grupo:d.grupo, mes:d.mes, meses:d.meses||null }),
+  despesa: d => ({ id:d.id, descricao:d.desc, valor:d.valor, categoria:d.categoria, tipo:d.tipo, pessoa:d.pessoa, grupo:d.grupo, mes:d.mes, meses:d.meses||null, ...(d.diaVenc !== undefined ? { dia_venc:d.diaVenc } : {}) }),
   cartao:  c => ({ id:c.id, nome:c.nome, limite:c.limite, cor:c.cor, melhor_dia:c.melhorDia, vencimento:c.vencimento, dias_antes:c.diasAntes||7 }),
   compra:  c => ({ id:c.id, descricao:c.desc, valor:c.valor, cartao_id:c.cartaoId, categoria:c.categoria, tipo:c.tipo, parcelas:c.parcelas, mes_inicio:c.mesInicio, valor_parcela:c.valorParcela, data_compra:c.dataCompra||null }),
   meta:    m => ({ id:m.id, nome:m.nome, emoji:m.emoji, valor:m.valor, atual:m.atual, data_limite:m.data }),
-  membro:  m => ({ id:m.id, nome:m.nome, emoji:m.emoji, salario:m.salario, extras:m.extras })
+  membro:  m => ({ id:m.id, nome:m.nome, emoji:m.emoji, salario:m.salario, extras:m.extras, ...(m.historico ? { historico:m.historico } : {}) })
 };
 
 // ==========================================================
@@ -1318,7 +1322,8 @@ function navMonth(dir) {
   const [y,m] = state.currentMonth.split('-').map(Number);
   const d = new Date(y, m - 1 + dir, 1);
   state.currentMonth = d.toISOString().slice(0,7);
-  localStorage.setItem('ff_month', state.currentMonth);
+  const fa = document.getElementById('filterAno');
+  if (fa?.value) fa.value = state.currentMonth.slice(0,4);
   document.getElementById('monthLabel').textContent = getMonthLabel(state.currentMonth);
   renderAll();
 }
@@ -1356,17 +1361,29 @@ function getAllYears() {
 function populateYearSelect(id, selected) {
   const el = document.getElementById(id);
   if (!el) return;
-  const cur = selected !== undefined ? String(selected) : el.value;
-  const years = getAllYears();
-  el.innerHTML = years.map(y => `<option value="${y}" ${String(y)===cur?'selected':''}>${y}</option>`).join('');
+  const cur = selected !== undefined ? String(selected) : el.dataset.pronto ? el.value : hojeLocal().slice(0,4);
+  const todos = id === 'filterAno' ? '<option value="">Todos Anos</option>' : '';
+  el.innerHTML = todos + getAllYears().map(y => `<option value="${y}" ${String(y)===cur?'selected':''}>${y}</option>`).join('');
+  el.dataset.pronto = '1';
 }
 
 // ==========================================================
 //  CALCULATIONS
 // ==========================================================
-function getRendaTotal() {
-  const base = state.membros.reduce((s,m) => s+(m.salario||0)+(m.extras||0), 0);
-  const extras = getRendasExtrasMes().reduce((s,r) => s+r.valor, 0);
+// Salário vigente em um mês: o histórico guarda os valores antigos ("até o mês X valia isto")
+function rendaNoMes(m, mes) {
+  const antigo = (m.historico||[]).filter(h => h.ate >= mes).sort((a,b) => a.ate.localeCompare(b.ate))[0];
+  return antigo ? { ...m, salario: antigo.salario, extras: antigo.extras } : m;
+}
+function membrosNoMes(mes) { return state.membros.map(m => rendaNoMes(m, mes || state.currentMonth)); }
+function mesAnterior(mes) { const [y,m] = mes.split('-').map(Number); return m === 1 ? (y-1)+'-12' : y+'-'+String(m-1).padStart(2,'0'); }
+function mesesEntre(a, b) { const [ay,am] = a.split('-').map(Number), [by,bm] = b.split('-').map(Number); return (by*12+bm)-(ay*12+am); }
+const GRUPO_CARTAO = { Moradia:'essencial', Alimentação:'essencial', Transporte:'essencial', Saúde:'essencial', Educação:'essencial', Investimento:'investimento' };
+const grupoCartao = categoria => GRUPO_CARTAO[categoria] || 'desejo';
+
+function getRendaTotal(mes) {
+  const base = membrosNoMes(mes).reduce((s,m) => s+(m.salario||0)+(m.extras||0), 0);
+  const extras = getRendasExtrasMes(mes).reduce((s,r) => s+r.valor, 0);
   return base + extras;
 }
 
@@ -1440,6 +1457,8 @@ function openModalDespesa(id) {
   document.getElementById('despesaTipo').value       = d?.tipo || 'recorrente';
   document.getElementById('despesaGrupo').value      = d?.grupo || 'essencial';
   document.getElementById('despesaMeses').value      = d?.meses || '';
+  document.getElementById('despesaMes').value        = d?.mes || state.currentMonth;
+  document.getElementById('despesaDia').value        = d?.diaVenc || '';
   const sel = document.getElementById('despesaPessoa');
   sel.innerHTML = '<option value="Família">Família</option>';
   state.membros.forEach(m => sel.innerHTML += `<option value="${m.nome}">${m.nome}</option>`);
@@ -1605,12 +1624,29 @@ async function saveDespesa() {
     categoria: document.getElementById('despesaCategoria').value,
     pessoa:    document.getElementById('despesaPessoa').value,
     grupo:     document.getElementById('despesaGrupo').value,
-    mes:       state.currentMonth
+    mes:       document.getElementById('despesaMes').value || state.currentMonth
   };
+  const orig = state.despesas.find(x => x.id === editId);
+  const dia = parseInt(document.getElementById('despesaDia').value) || null;
+  if (dia && (dia < 1 || dia > 31)) { alert('Dia do vencimento deve ser de 1 a 31.'); return; }
+  if (orig ? orig.temDia : (dia || state.despesas.some(x => x.temDia))) obj.diaVenc = dia;
+  const M = state.currentMonth;
+  // Recorrente alterada: os meses anteriores ficam como estavam
+  const dividir = orig && orig.tipo === 'recorrente' && tipo === 'recorrente' && obj.mes === orig.mes && orig.mes < M
+    && ['desc','valor','categoria','pessoa','grupo'].some(k => obj[k] !== orig[k]);
   showLoading(true);
   try {
-    if (editId) { await sb.from('despesas').update(toDB.despesa(obj)).eq('id', editId); }
-    else        { await sb.from('despesas').insert(toDB.despesa(obj)); }
+    if (dividir) {
+      const novo = { ...obj, id: uid(), mes: M };
+      const a = await sb.from('despesas').insert(toDB.despesa(novo));
+      if (!a.error) {
+        const b = await sb.from('despesas').update({ tipo:'temporaria', meses: mesesEntre(orig.mes, M) }).eq('id', editId);
+        if (b.error) await sb.from('despesas').delete().eq('id', novo.id);
+        else if (despPagoState['D_'+editId+'_'+M]) { despPagoState['D_'+novo.id+'_'+M] = true; localStorage.setItem('ff_despPago', JSON.stringify(despPagoState)); salvarPrefs(); }
+      }
+    }
+    else if (editId) { await sb.from('despesas').update(toDB.despesa(obj)).eq('id', editId); }
+    else             { await sb.from('despesas').insert(toDB.despesa(obj)); }
     await loadState(); closeModal('modalDespesa'); renderAll();
   } catch(e) { console.error(e); alert('Erro ao salvar despesa.'); showLoading(false); }
 }
@@ -1712,7 +1748,7 @@ async function deleteCompra(id) {
 
 // Abre modal para adicionar OU editar membro
 function openModalMembro(id) {
-  const m = id ? state.membros.find(x => x.id === id) : null;
+  const m = id ? membrosNoMes().find(x => x.id === id) : null;
   document.getElementById('modalMembroTitle').textContent = id ? '✏️ Editar Membro' : 'Adicionar Membro da Família';
   document.getElementById('membroEditId').value  = id || '';
   document.getElementById('membroNome').value    = m?.nome    || '';
@@ -1733,6 +1769,13 @@ async function saveMembro() {
     salario: parseFloat(document.getElementById('membroSalario').value) || 0,
     extras:  parseFloat(document.getElementById('membroExtras').value)  || 0
   };
+  const antes = state.membros.find(x => x.id === editId);
+  if (antes && antes.historico) {          // o novo valor vale do mês ativo em diante
+    const ate = mesAnterior(state.currentMonth), v = rendaNoMes(antes, ate);
+    obj.historico = (v.salario !== obj.salario || v.extras !== obj.extras)
+      ? [...antes.historico.filter(h => h.ate < ate), { ate, salario: v.salario || 0, extras: v.extras || 0 }]
+      : antes.historico.filter(h => h.ate < ate);
+  }
   showLoading(true);
   try {
     if (editId) {
@@ -2100,7 +2143,7 @@ function renderQuickRule(renda, totalGastos) {
   if (renda===0) { set('quickRule','<div class="empty-state"><div class="emoji">💡</div>Adicione a renda familiar</div>'); return; }
   const cats = { essencial:0, desejo:0, investimento:0 };
   getDespesasMes().forEach(d => { cats[d.grupo] = (cats[d.grupo]||0)+d.valor; });
-  getComprasParaMes().forEach(c=>{ cats.desejo = (cats.desejo||0)+c.valorParcela; });
+  getComprasParaMes().forEach(c=>{ cats[grupoCartao(c.categoria)] += c.valorParcela; });
   const rules = [
     {key:'essencial',   label:'🏠 Essenciais',   pct:50, color:'var(--accent-green)',  ideal:renda*.5},
     {key:'desejo',      label:'🎭 Desejos',       pct:30, color:'var(--accent-purple)', ideal:renda*.3},
@@ -2466,7 +2509,7 @@ function renderRenda() {
   const grid = document.getElementById('membrosGrid');
   if (state.membros.length===0) { grid.innerHTML='<div class="empty-state card"><div class="emoji">👨‍👩‍👧</div>Nenhum membro</div>'; }
   else {
-    grid.innerHTML = state.membros.map(m=>{
+    grid.innerHTML = membrosNoMes().map(m=>{
       const tot = (m.salario||0)+(m.extras||0);
       const pct = renda>0 ? Math.round(tot/renda*100) : 0;
       return `<div class="card" style="text-align:center;">
@@ -2516,7 +2559,7 @@ function renderRenda() {
   destroyChart('chartRenda');
   if (state.membros.length>0) {
     const ctx = document.getElementById('chartRenda');
-    if (ctx) charts['chartRenda'] = new Chart(ctx, { type:'doughnut', data:{ labels:state.membros.map(m=>m.nome), datasets:[{ data:state.membros.map(m=>(m.salario||0)+(m.extras||0)), backgroundColor:['#00e5a0','#4d9fff','#a855f7','#ff7849','#ffd166'], borderWidth:0 }] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{labels:{color:'#8892b0',font:{family:'Plus Jakarta Sans',size:12}}}} } });
+    if (ctx) charts['chartRenda'] = new Chart(ctx, { type:'doughnut', data:{ labels:membrosNoMes().map(m=>m.nome), datasets:[{ data:membrosNoMes().map(m=>(m.salario||0)+(m.extras||0)), backgroundColor:['#00e5a0','#4d9fff','#a855f7','#ff7849','#ffd166'], borderWidth:0 }] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{labels:{color:'#8892b0',font:{family:'Plus Jakarta Sans',size:12}}}} } });
   }
 }
 
@@ -2527,7 +2570,7 @@ function renderRegra() {
   const renda = getRendaTotal();
   const cats  = { essencial:0, desejo:0, investimento:0 };
   getDespesasMes().forEach(d=>{ cats[d.grupo]=(cats[d.grupo]||0)+d.valor; });
-  getComprasParaMes().forEach(c=>{ cats.desejo=(cats.desejo||0)+c.valorParcela; });
+  getComprasParaMes().forEach(c=>{ cats[grupoCartao(c.categoria)] += c.valorParcela; });
   const ideals = { essencial:renda*.5, desejo:renda*.3, investimento:renda*.2 };
   ['50','30','20'].forEach((p,i)=>{
     const key  = ['essencial','desejo','investimento'][i];
@@ -2648,7 +2691,7 @@ function renderChartBarras() {
   const renda=getRendaTotal();
   charts['chartBarras'] = new Chart(ctx, { type:'bar', data:{ labels:months.map(m=>getMonthLabel(m)), datasets:[
     { label:'Gastos', data:months.map(m=>getTotalDesp(m)+getTotalComp(m)), backgroundColor:'rgba(255,77,109,.7)', borderRadius:8, borderSkipped:false },
-    { label:'Renda',  data:months.map(()=>renda), type:'line', borderColor:'#00e5a0', backgroundColor:'rgba(0,229,160,.05)', tension:.4, pointRadius:4, pointBackgroundColor:'#00e5a0' }
+    { label:'Renda',  data:months.map(m=>getRendaTotal(m)), type:'line', borderColor:'#00e5a0', backgroundColor:'rgba(0,229,160,.05)', tension:.4, pointRadius:4, pointBackgroundColor:'#00e5a0' }
   ] }, options:chartOpts() });
 }
 
@@ -2717,7 +2760,7 @@ function renderFluxoCaixa() {
 
   const renda=getRendaTotal();
   const months=Array.from({length:12},(_,i)=>`${fluxoAno}-${String(i+1).padStart(2,'0')}`);
-  const entradas=months.map(()=>renda);
+  const entradas=months.map(m=>getRendaTotal(m));
   const despesas=months.map(m=>getTotalDesp(m));
   const faturas =months.map(m=>getTotalComp(m));
   const saidas  =months.map((_,i)=>despesas[i]+faturas[i]);
