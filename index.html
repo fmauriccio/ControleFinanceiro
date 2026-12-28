@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FamilyFinance">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";</script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2959,6 +2959,7 @@ sb.auth.onAuthStateChange((evento, sessao) => setTimeout(async () => {
 }));
 </script>
 <script src="js/importar-fatura.js"></script>
+<script src="js/pro.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
 <script>
 // Troca emojis de navegação e ações por ícones de linha
@@ -2977,6 +2978,16 @@ sb.auth.onAuthStateChange((evento, sessao) => setTimeout(async () => {
   };
   const svg = e => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + P[e] + '</svg>';
   function aplicar() {
+    document.querySelectorAll('.btn, .linha-ctrl small').forEach(el => {
+      const t = el.firstChild;
+      if (t && t.nodeType === 3) {
+        const n = t.nodeValue.replace(/^\s*(?:⬇️|🔴|🟡|🟢|🏷️|🧹|📄|⎋)\s*/u, '');
+        if (n !== t.nodeValue) t.nodeValue = n;
+      }
+    });
+    document.querySelectorAll('.topbar-actions button').forEach(el => {
+      if (el.textContent.trim() === '🌓') { el.ariaLabel = el.title = 'Tema claro/escuro'; el.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 7h6M12 12h9M12 17h6"/></svg>'; }
+    });
     document.querySelectorAll('.card-title').forEach(el => {
       const t = el.firstChild;
       if (t && t.nodeType === 3) { const n = t.nodeValue.replace(/^\s*[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/u, ''); if (n !== t.nodeValue) t.nodeValue = n; }
