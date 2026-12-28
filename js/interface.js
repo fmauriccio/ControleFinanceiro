@@ -268,7 +268,7 @@ function listarLimpeza() {
 
 async function limparFatura() {
   const itens = itensLimpeza();
-  if (!confirm('Apagar '+itens.length+' compra(s)? Assinaturas fixas são mantidas.')) return;
+  if (!await confirmar('Apagar '+itens.length+' compra(s)? Assinaturas fixas são mantidas.', 'Apagar')) return;
   const copia = itens.map(c => toDB.compra(c));
   const { error } = await sb.from('compras').delete().in('id', itens.map(c => c.id));
   if (error) return;

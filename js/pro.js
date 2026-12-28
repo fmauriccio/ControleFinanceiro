@@ -1,0 +1,295 @@
+// Orçamento, reserva, parcelas futuras, conta, confirmações, "Desfazer" e ajustes de celular
+(function () {
+  const $ = id => document.getElementById(id);
+  const soma = l => l.reduce((s, v) => s + v, 0);
+  const el = (tag, attrs = {}, ...filhos) => {
+    const e = document.createElement(tag);
+    Object.entries(attrs).forEach(([k, v]) => k.startsWith('on') ? e[k] = v : e.setAttribute(k, v));
+    e.append(...filhos);
+    return e;
+  };
+  const botao = (texto, classe, acao) => el('button', { type: 'button', class: 'btn ' + classe, onclick: acao }, texto);
+  const mesReal = () => hojeLocal().slice(0, 7);
+  const somaMes = (mes, n) => {
+    const [y, m] = mes.split('-').map(Number), d = new Date(y, m - 1 + n, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  };
+
+  document.head.append(el('style', {}, `
+    .hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:var(--bg-card);border:1px solid var(--border);border-left:4px solid var(--accent-green);border-radius:12px;padding:20px 24px;margin-bottom:20px}
+    .hero.negativo{border-left-color:var(--accent-red)}
+    .hero small{display:block;color:var(--text-muted);font-size:13px}
+    .hero strong{font-size:clamp(28px,6vw,40px);letter-spacing:-.02em}
+    .bloco{margin-bottom:20px}
+    .bloco-topo{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+    .orc{margin-bottom:12px;font-size:13px}.orc div:first-child{display:flex;justify-content:space-between;gap:8px;margin-bottom:5px}
+    .campo{display:grid;grid-template-columns:1fr 140px;gap:10px;align-items:center;margin-bottom:8px;font-size:14px}
+    .dlg{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+    .dlg>div{background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:14px;padding:22px;width:100%;max-width:440px;max-height:85vh;overflow:auto}
+    .dlg h3{margin:0 0 12px;font-size:18px}.dlg p{color:var(--text-secondary);font-size:14px;margin:0 0 14px}
+    .dlg .acoes{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;flex-wrap:wrap}
+    .dlg hr{border:0;border-top:1px solid var(--border);margin:18px 0}
+    .fab,.menu-conta{display:none}
+    #userChip{cursor:pointer}
+    @media(max-width:768px){
+      .topbar{flex-wrap:nowrap!important;white-space:nowrap}.topbar{padding-left:10px!important;padding-right:10px!important}.topbar h1{font-size:16px;white-space:normal;line-height:1.15}.topbar-actions{display:none!important}
+      .fab{display:block;position:fixed;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:0;background:var(--accent-green);color:#fff;font-size:30px;z-index:90;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+      .content{padding-bottom:150px!important}
+      .menu-conta{display:flex;flex-direction:column;gap:8px;padding:12px}
+      .sidebar{overflow-y:auto}
+    }`));
+
+  // ---------- Janelas no visual do app ----------
+  function janela(titulo, ...conteudo) {
+    const fundo = el('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': titulo });
+    const fechar = () => { fundo.remove(); document.removeEventListener('keydown', tecla); fundo.aoFechar?.(); };
+    const tecla = e => { if (e.key === 'Escape') fechar(); };
+    fundo.onclick = e => { if (e.target === fundo) fechar(); };
+    document.addEventListener('keydown', tecla);
+    fundo.append(el('div', {}, el('h3', {}, titulo), ...conteudo));
+    document.body.append(fundo);
+    return { fundo, fechar };
+  }
+  window.confirmar = (texto, rotulo = 'Excluir') => new Promise(resolve => {
+    let resposta = false;
+    const acoes = el('div', { class: 'acoes' });
+    const j = janela('Confirmar', el('p', {}, texto), acoes);
+    j.fundo.aoFechar = () => resolve(resposta);
+    const nao = botao('Cancelar', 'btn-secondary', j.fechar);
+    acoes.append(nao, botao(rotulo, 'btn-danger', () => { resposta = true; j.fechar(); }));
+    nao.focus();
+  });
+
+  // ---------- Excluir com "Desfazer" ----------
+  const ok = r => { if (r.error) throw r.error; return r; };
+  const ler = async (tabela, coluna, valor) => ok(await sb.from(tabela).select('*').eq(coluna, valor)).data;
+  function exclusao(tabela, pergunta) {
+    return async id => {
+      if (!await confirmar(pergunta)) return;
+      showLoading(true);
+      try {
+        const copia = [[tabela, await ler(tabela, 'id', id)]];
+        if (tabela === 'cartoes') {
+          copia.push(['compras', await ler('compras', 'cartao_id', id)]);
+          ok(await sb.from('compras').delete().eq('cartao_id', id));
+        }
+        ok(await sb.from(tabela).delete().eq('id', id));
+        await loadState(); renderAll();
+        toast('Excluído.', 'ok', 'Desfazer', async () => {
+          try {
+            for (const [t, linhas] of copia) if (linhas.length) ok(await sb.from(t).insert(linhas));
+            await loadState(); renderAll(); toast('Restaurado.', 'ok');
+          } catch (e) { console.error(e); toast('Não foi possível restaurar.'); }
+        });
+      } catch (e) { console.error(e); showLoading(false); toast('Não foi possível excluir.'); }
+    };
+  }
+  window.deleteDespesa = exclusao('despesas', 'Excluir esta despesa?');
+  window.deleteCompra = exclusao('compras', 'Excluir esta compra?');
+  window.deleteCartao = exclusao('cartoes', 'Excluir este cartão e todas as compras dele?');
+  window.deleteMembro = exclusao('membros', 'Remover este membro?');
+  window.deleteMeta = exclusao('metas', 'Excluir esta meta?');
+  window.deleteRendaExtra = exclusao('rendas_extras', 'Remover esta renda extra?');
+
+  // ---------- Orçamento e reserva (colunas novas em "preferencias") ----------
+  let orcamento = {}, reserva = 0, pronto = false;
+  async function carregar() {
+    const r = await sb.from('preferencias').select('*').maybeSingle();
+    pronto = !r.error && (!r.data || 'orcamento' in r.data);
+    orcamento = r.data?.orcamento || {};
+    reserva = Number(r.data?.reserva) || 0;
+  }
+  async function gravar(dados) {
+    if (!pronto) { toast('Rode o arquivo 04_orcamento.sql no Supabase para salvar.'); return false; }
+    const r = await sb.from('preferencias').upsert({ user_id: currentUser.id, ...dados });
+    if (r.error) { console.error(r.error); toast('Não foi possível salvar.'); return false; }
+    return true;
+  }
+
+  function gastoPorCategoria() {
+    const g = {};
+    getDespesasMes().forEach(d => { const k = d.categoria || 'Outros'; g[k] = (g[k] || 0) + d.valor; });
+    getComprasParaMes().forEach(c => { const k = c.categoria || 'Outros'; g[k] = (g[k] || 0) + c.valorParcela; });
+    return g;
+  }
+  const nomesCategorias = () => [...new Set(getCategorias().map(c => c.nome ?? c))];
+
+  function editarOrcamento() {
+    const campos = nomesCategorias().map((nome, i) => {
+      const input = el('input', { type: 'number', min: '0', step: '0.01', class: 'form-input', id: 'orc' + i, value: orcamento[nome] || '' });
+      return { nome, input, linha: el('div', { class: 'campo' }, el('label', { for: 'orc' + i }, nome), input) };
+    });
+    const acoes = el('div', { class: 'acoes' });
+    const j = janela('Limite mensal por categoria', el('p', {}, 'Deixe em branco para não acompanhar.'), ...campos.map(c => c.linha), acoes);
+    acoes.append(botao('Cancelar', 'btn-secondary', j.fechar), botao('Salvar', 'btn-primary', async () => {
+      const novo = {};
+      campos.forEach(c => { const v = parseFloat(c.input.value); if (v > 0) novo[c.nome] = v; });
+      if (await gravar({ orcamento: novo })) { orcamento = novo; j.fechar(); renderDashboard(); }
+    }));
+  }
+
+  function bloco(pagina, id, antesDe) {
+    let b = $(id);
+    if (!b) {
+      b = el('div', { class: 'card bloco', id });
+      const p = $(pagina);
+      antesDe ? antesDe.after(b) : p.append(b);
+    }
+    b.replaceChildren();
+    return b;
+  }
+  const topo = (titulo, ...extra) => el('div', { class: 'bloco-topo' }, el('div', { class: 'card-title', style: 'margin:0' }, titulo), ...extra);
+  const texto = t => el('p', { style: 'color:var(--text-muted);font-size:13px;margin:0' }, t);
+
+  function desenharDashboard() {
+    const renda = getRendaTotal(), gastos = getTotalDesp() + getTotalComp(), sobra = renda - gastos;
+    const [y, m] = state.currentMonth.split('-').map(Number);
+    const total = new Date(y, m, 0).getDate(), atual = mesReal();
+    const dias = state.currentMonth < atual ? 0 : state.currentMonth > atual ? total : total - Number(hojeLocal().slice(8, 10));
+    set('kpiDias', dias + 'd');
+    if (!(renda > 0)) {
+      set('kpiPoupanca', '—'); set('kpiSaude', '—'); set('kpiSaudeDesc', 'Sem renda neste mês');
+    }
+
+    let hero = $('hero');
+    if (!hero) { hero = el('div', { id: 'hero' }); $('page-dashboard').prepend(hero); }
+    hero.className = 'hero' + (sobra < 0 ? ' negativo' : '');
+    hero.replaceChildren(
+      el('div', {}, el('small', {}, (sobra < 0 ? 'Você passou da renda em ' : 'Você ainda pode gastar em ') + getMonthLabel(state.currentMonth)),
+        el('strong', { style: 'color:var(--accent-' + (sobra < 0 ? 'red' : 'green') + ')' }, formatBRL(Math.abs(sobra)))),
+      el('small', {}, renda > 0 ? `Renda ${formatBRL(renda)} menos gastos ${formatBRL(gastos)}` : 'Cadastre a renda para acompanhar'));
+
+    const g = gastoPorCategoria(), limites = Object.entries(orcamento);
+    const b = bloco('page-dashboard', 'blocoOrcamento', $('vencimentos')?.closest('.grid-2') || $('alertsContainer'));
+    b.append(topo('Orçamento por categoria', botao(limites.length ? 'Editar limites' : 'Definir limites', 'btn-secondary btn-sm', editarOrcamento)));
+    if (!limites.length) b.append(texto('Defina um limite e acompanhe o quanto já foi usado no mês.'));
+    limites.forEach(([nome, limite]) => {
+      const gasto = g[nome] || 0, pct = gasto / limite * 100;
+      const cor = pct >= 100 ? 'red' : pct >= 80 ? 'yellow' : 'green';
+      const aviso = pct >= 100 ? ' · limite atingido' : pct >= 80 ? ' · perto do limite' : '';
+      b.append(el('div', { class: 'orc' },
+        el('div', {}, el('span', {}, nome + aviso), el('span', {}, `${formatBRL(gasto)} de ${formatBRL(limite)} (${Math.floor(pct)}%)`)),
+        el('div', { class: 'progress-bar' }, el('div', { class: 'progress-fill', style: `width:${Math.min(100, pct)}%;background:var(--accent-${cor})` }))));
+    });
+  }
+
+  // ---------- Reserva de emergência ----------
+  function mediaGastos() {
+    const valores = [];
+    for (let i = 0; i < 24 && valores.length < 3; i++) {
+      const m = somaMes(mesReal(), -i), v = getTotalDesp(m) + getTotalComp(m);
+      if (v > 0) valores.push(v);
+    }
+    return valores.length ? { media: soma(valores) / valores.length, n: valores.length } : null;
+  }
+  function desenharReserva() {
+    let b = $('blocoReserva');
+    if (!b) { b = el('div', { class: 'card bloco', id: 'blocoReserva' }); $('page-metas').prepend(b); }
+    const input = el('input', { type: 'number', min: '0', step: '0.01', class: 'form-input', id: 'valorReserva', value: reserva || '', style: 'max-width:200px' });
+    const m = mediaGastos();
+    const meses = m && reserva > 0 ? reserva / m.media : null;
+    b.replaceChildren(topo('Reserva de emergência'),
+      el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px' },
+        el('label', { for: 'valorReserva' }, 'Quanto você tem guardado'), input,
+        botao('Salvar', 'btn-primary btn-sm', async () => {
+          const v = Math.max(0, parseFloat(input.value) || 0);
+          if (await gravar({ reserva: v })) { reserva = v; desenharReserva(); }
+        })),
+      el('strong', { style: 'font-size:24px' }, meses === null ? '—' : (Math.floor(meses * 10) / 10).toLocaleString('pt-BR') + ' meses'),
+      texto(m ? `Média de gastos de ${formatBRL(m.media)} (${m.n} ${m.n > 1 ? 'meses' : 'mês'} com lançamentos).` : 'Ainda não há gastos para calcular a média.'));
+  }
+
+  // ---------- Parcelas e assinaturas nos próximos 12 meses ----------
+  function desenharParcelas() {
+    const meses = Array.from({ length: 12 }, (_, i) => somaMes(mesReal(), i + 1));
+    const b = bloco('page-relatorios', 'blocoParcelas');
+    const canvas = el('canvas', { id: 'chartParcelas', role: 'img', 'aria-label': 'Parcelas e assinaturas dos cartões comparadas à renda nos próximos 12 meses' });
+    const lista = meses.map(m => [m, getTotalComp(m), getRendaTotal(m)]);
+    b.append(topo('Cartões já comprometidos: próximos 12 meses'), el('div', { style: 'height:260px' }, canvas),
+      el('details', { style: 'margin-top:10px;font-size:13px' }, el('summary', {}, 'Ver valores'),
+        ...lista.map(([m, v, r]) => el('div', { style: 'display:flex;justify-content:space-between;padding:4px 0' },
+          el('span', {}, getMonthLabel(m)), el('span', {}, formatBRL(v) + (r > 0 ? ` (${Math.round(v / r * 100)}% da renda)` : ''))))));
+    destroyChart('chartParcelas');
+    charts.chartParcelas = new Chart(canvas, { data: { labels: meses.map(getMonthLabel), datasets: [
+      { type: 'bar', label: 'Parcelas e assinaturas', data: lista.map(x => x[1]), backgroundColor: '#3b82f6', borderRadius: 6 },
+      { type: 'line', label: 'Renda', data: lista.map(x => x[2]), borderColor: '#10b981', pointRadius: 2 }
+    ] }, options: { ...chartOpts(), maintainAspectRatio: false } });
+  }
+
+  // ---------- Conta: senha, backup e exclusão ----------
+  const TABELAS = ['membros', 'despesas', 'cartoes', 'compras', 'metas', 'rendas_extras', 'preferencias'];
+  async function baixarBackup() {
+    try {
+      const dados = { gerado_em: new Date().toISOString() };
+      for (const t of TABELAS) {
+        dados[t] = [];
+        for (let i = 0; ; i += 1000) {
+          const r = ok(await sb.from(t).select('*').order(t === 'preferencias' ? 'user_id' : 'id').range(i, i + 999));
+          dados[t].push(...r.data);
+          if (r.data.length < 1000) break;
+        }
+      }
+      const a = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' })), download: 'familyfinance-backup-' + hojeLocal() + '.json' });
+      a.click(); URL.revokeObjectURL(a.href);
+      return true;
+    } catch (e) { console.error(e); toast('Não foi possível gerar o backup.'); return false; }
+  }
+  function excluirConta() {
+    const input = el('input', { class: 'form-input', id: 'confirmaExclusao', autocomplete: 'off' });
+    const acoes = el('div', { class: 'acoes' });
+    const j = janela('Excluir conta',
+      el('p', {}, 'Apaga todos os seus dados e o seu login. Não tem como desfazer. Baixe o backup antes.'),
+      el('label', { for: 'confirmaExclusao' }, 'Digite EXCLUIR para confirmar'), input, acoes);
+    const apagar = botao('Excluir minha conta', 'btn-danger', async () => {
+      apagar.disabled = true;
+      const r = await sb.rpc('excluir_minha_conta');
+      if (r.error) { console.error(r.error); apagar.disabled = false; toast('Não foi possível excluir. Confira se o 05_excluir_conta.sql foi rodado.'); return; }
+      Object.keys(localStorage).filter(k => k.startsWith('ff_') && k !== 'ff_tema').forEach(k => localStorage.removeItem(k));
+      await sb.auth.signOut({ scope: 'local' });
+      location.reload();
+    });
+    apagar.disabled = true;
+    input.oninput = () => { apagar.disabled = input.value.trim() !== 'EXCLUIR'; };
+    acoes.append(botao('Cancelar', 'btn-secondary', j.fechar), botao('Baixar backup', 'btn-secondary', baixarBackup), apagar);
+  }
+  window.abrirConta = function () {
+    const senha = (id, rotulo) => [el('label', { for: id }, rotulo), el('input', { type: 'password', id, class: 'form-input', autocomplete: 'new-password', style: 'margin-bottom:10px' })];
+    const [l1, s1] = senha('novaSenha', 'Nova senha'), [l2, s2] = senha('novaSenha2', 'Repita a nova senha');
+    janela('Minha conta', l1, s1, l2, s2,
+      botao('Trocar senha', 'btn-primary', async () => {
+        if (s1.value.length < 8) return toast('Use pelo menos 8 caracteres.');
+        if (s1.value !== s2.value) return toast('As senhas não são iguais.');
+        const r = await sb.auth.updateUser({ password: s1.value });
+        if (r.error) return toast('Não foi possível trocar a senha: ' + r.error.message);
+        s1.value = s2.value = ''; toast('Senha alterada.', 'ok');
+      }),
+      el('hr'), botao('Baixar backup completo', 'btn-secondary', baixarBackup),
+      el('hr'), botao('Excluir minha conta', 'btn-danger', excluirConta));
+  };
+
+  // ---------- Celular: botão "+" e conta no menu ----------
+  function adicionar() {
+    const itens = [['Nova despesa', () => openModalDespesa()], ['Compra no cartão', () => openModalCompra()], ['Importar fatura', () => abrirImportacao()]];
+    const pagina = document.querySelector('.page.active')?.id;
+    const extra = { 'page-renda': 'Adicionar renda ou membro', 'page-cartoes': 'Novo cartão', 'page-metas': 'Nova meta' }[pagina];
+    if (extra) itens.unshift([extra, () => openModalByPage()]);
+    const caixa = el('div', { style: 'display:flex;flex-direction:column;gap:10px' });
+    const j = janela('Adicionar', caixa);
+    itens.forEach(([t, f]) => caixa.append(botao(t, 'btn-secondary', () => { j.fechar(); f(); })));
+  }
+  document.querySelector('.main, main')?.append(el('button', { type: 'button', class: 'fab', 'aria-label': 'Adicionar', onclick: adicionar }, '+'));
+  document.querySelector('.sidebar')?.append(el('div', { class: 'menu-conta' },
+    botao('Minha conta', 'btn-secondary', () => { closeSidebar(); abrirConta(); }),
+    botao('Tema claro/escuro', 'btn-secondary', () => alternarTema()),
+    botao('Sair', 'btn-danger', () => doLogout())));
+  const chip = $('userChip');
+  if (chip) { chip.tabIndex = 0; chip.role = 'button'; chip.title = 'Minha conta'; chip.onclick = () => abrirConta(); chip.onkeydown = e => { if (e.key === 'Enter') abrirConta(); }; }
+
+  // ---------- Liga tudo ao app ----------
+  const depois = (nome, fn) => { const original = window[nome]; window[nome] = function (...a) { const r = original.apply(this, a); fn(); return r; }; };
+  const carregarOriginal = window.loadState;
+  window.loadState = async function () { await carregarOriginal(); try { await carregar(); } catch (e) { console.error(e); } };
+  depois('renderDashboard', desenharDashboard);
+  depois('renderMetas', desenharReserva);
+  depois('renderRelatorios', desenharParcelas);
+})();
