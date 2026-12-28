@@ -17,6 +17,7 @@ function alternarTema() {
 function iniciarInterface() {
   iniciarExtras();
   iniciarControle();
+  iniciarColunaDia();
   if (localStorage.getItem('ff_tema')==='claro') document.body.classList.add('claro');
 
   // Busca nas tabelas de compras e despesas
@@ -301,4 +302,52 @@ function iniciarControle() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && currentUser && !document.querySelector('.modal-overlay.open')) loadState().then(renderAll);
   });
+}
+
+// ---------- Dia do vencimento direto na tela de Despesas ----------
+async function salvarDia(campo, tipo, id) {
+  const max = tipo === 'cartao' ? 28 : 31;
+  const dia = campo.value === '' ? null : Number(campo.value);
+  if (dia === null ? tipo === 'cartao' : !Number.isInteger(dia) || dia < 1 || dia > max) {
+    alert('Informe um dia de 1 a ' + max + '.'); return renderDespesas();
+  }
+  let r;
+  if (tipo === 'cartao') {
+    const c = state.cartoes.find(x => x.id === id);
+    const melhorDia = calcularCicloCartao({ ...c, vencimento: dia }).melhorDia;
+    r = await sb.from('cartoes').update({ vencimento: dia, melhor_dia: melhorDia }).eq('id', id);
+    if (!r.error) Object.assign(c, { vencimento: dia, melhorDia });
+  } else {
+    r = await sb.from('despesas').update({ dia_venc: dia }).eq('id', id);
+    if (!r.error) state.despesas.find(x => x.id === id).diaVenc = dia;
+  }
+  if (r.error) return renderDespesas();
+  toast('Dia do vencimento salvo.', 'ok'); renderAll();
+}
+
+function colunaDia() {
+  const corpo = document.getElementById('tabelaDespesas');
+  const cab = corpo.closest('table').querySelector('thead tr');
+  if (!cab.querySelector('.th-dia')) cab.children[2].insertAdjacentHTML('afterend', '<th class="th-dia">Dia</th>');
+  corpo.querySelectorAll('tr').forEach(tr => {
+    if (tr.children.length === 1) { tr.children[0].colSpan = 9; return; }
+    const m = tr.querySelector('.check-btn')?.getAttribute('onclick')?.match(/(togglePagoDespesa|togglePagoCartaoDesp)\('([^']+)'\)/);
+    if (!m) return;
+    const tipo = m[1] === 'togglePagoCartaoDesp' ? 'cartao' : 'despesa';
+    const item = (tipo === 'cartao' ? state.cartoes : state.despesas).find(x => x.id === m[2]);
+    const dia = tipo === 'cartao' ? item.vencimento : item.diaVenc;
+    const td = document.createElement('td');
+    const campo = td.appendChild(document.createElement('input'));
+    campo.type = 'number'; campo.min = 1; campo.max = tipo === 'cartao' ? 28 : 31;
+    campo.className = 'form-input campo-dia'; campo.value = dia || ''; campo.placeholder = '—';
+    campo.ariaLabel = 'Dia do vencimento';
+    campo.onchange = () => salvarDia(campo, tipo, m[2]);
+    tr.children[2].after(td);
+  });
+}
+
+function iniciarColunaDia() {
+  document.head.appendChild(document.createElement('style')).textContent = '.campo-dia{width:72px;text-align:center;padding:6px 8px}';
+  const original = window.renderDespesas;
+  window.renderDespesas = () => { original(); colunaDia(); };
 }
