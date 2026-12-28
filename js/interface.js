@@ -5,7 +5,7 @@ function toast(msg, tipo='erro', rotulo, acao) {
   const t = document.createElement('div'); t.className='toast '+tipo;
   t.appendChild(document.createElement('span')).textContent = msg;
   if (rotulo) { const b=t.appendChild(document.createElement('button')); b.textContent=rotulo; b.onclick=()=>{t.remove();acao();}; }
-  box.appendChild(t); setTimeout(()=>t.remove(), rotulo?10000:4000);
+  box.appendChild(t); setTimeout(()=>t.remove(), rotulo?30000:4000);
 }
 window.alert = m => toast(m);
 
@@ -16,6 +16,7 @@ function alternarTema() {
 
 function iniciarInterface() {
   iniciarExtras();
+  iniciarControle();
   if (localStorage.getItem('ff_tema')==='claro') document.body.classList.add('claro');
 
   // Busca nas tabelas de compras e despesas
@@ -177,5 +178,127 @@ function iniciarExtras() {
   document.addEventListener('keydown', e => {
     if (e.key==='Escape') document.querySelectorAll('.modal-overlay.open').forEach(m=>m.classList.remove('open'));
     if ((e.key==='Enter'||e.key===' ') && e.target.classList?.contains('nav-item')) { e.preventDefault(); e.target.click(); }
+  });
+}
+
+// ---------- Sincronização, vencimentos, previsão e limpeza de fatura ----------
+let prefsProntas = false, fila = Promise.resolve();
+
+function salvarPrefs() {
+  if (!prefsProntas) return;
+  const linha = { user_id: currentUser.id, pago: pagoState, desp_pago: despPagoState, categorias: categoriasCustom };
+  fila = fila.then(() => sb.from('preferencias').upsert(linha));
+}
+
+async function carregarPrefs() {
+  // outra conta no mesmo aparelho não herda as marcações da anterior
+  const dono = localStorage.getItem('ff_dono');
+  if (dono && dono !== currentUser.id) {
+    pagoState = {}; despPagoState = {}; categoriasCustom = [];
+    ['ff_pago','ff_despPago','ff_cats'].forEach(k => localStorage.removeItem(k));
+  }
+  localStorage.setItem('ff_dono', currentUser.id);
+  await fila;
+  const { data, error } = await sb.from('preferencias').select('*').maybeSingle();
+  if (error) { prefsProntas = false; return; }   // SQL 03 ainda não rodado
+  prefsProntas = true;
+  if (!data) return salvarPrefs();               // primeira vez: envia o que está neste aparelho
+  pagoState = data.pago; despPagoState = data.desp_pago;
+  categoriasCustom = data.categorias.map(c => ({ nome: limpo(c.nome), emoji: limpo(c.emoji) }));
+}
+
+function proximosVencimentos() {
+  const hoje = new Date(hojeLocal()+'T12:00:00'), itens = [];
+  [0,1].forEach(n => {
+    const d = new Date(hoje.getFullYear(), hoje.getMonth()+n, 1, 12);
+    const mes = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+    const ultimo = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
+    const add = (dia, nome, valor, pago) => {
+      const data = new Date(d.getFullYear(), d.getMonth(), Math.min(dia,ultimo), 12);
+      const dias = Math.round((data-hoje)/86400000);
+      if (!pago && dias <= 15) itens.push({ nome, valor, dias, data });
+    };
+    getDespesasMes(mes).filter(x => x.diaVenc).forEach(x => add(x.diaVenc, x.desc, x.valor, despPagoState['D_'+x.id+'_'+mes]));
+    state.cartoes.forEach(c => {
+      const total = getComprasParaMes(mes).filter(x => x.cartaoId===c.id).reduce((s,x) => s+x.valorParcela, 0);
+      if (total > 0) add(c.vencimento, 'Fatura '+c.nome, total, despPagoState['CART_'+c.id+'_'+mes]);
+    });
+  });
+  return itens.sort((a,b) => a.data-b.data);
+}
+
+function renderControle() {
+  const linha = (a,b,c) => `<div class="linha-ctrl"><span>${a}<small>${b}</small></span><strong>${c}</strong></div>`;
+  const venc = proximosVencimentos();
+  set('vencimentos', venc.length ? venc.map(v => linha(v.nome,
+    (v.dias<0 ? '🔴 Atrasado há '+(-v.dias)+'d' : v.dias===0 ? '⚠️ Vence hoje' : 'Vence em '+v.dias+'d')+' · '+v.data.toLocaleDateString('pt-BR'),
+    formatBRL(v.valor))).join('') : '<div class="empty-state">Nada em aberto nos próximos 15 dias</div>');
+
+  let mes = hojeLocal().slice(0,7);
+  const meses = [];
+  for (let i=0;i<6;i++) { const [y,m] = mes.split('-').map(Number); mes = m===12 ? (y+1)+'-01' : y+'-'+String(m+1).padStart(2,'0'); meses.push(mes); }
+  set('previsao', meses.map(m => {
+    const gasto = getTotalDesp(m)+getTotalComp(m), sobra = getRendaTotal(m)-gasto;
+    const fim = getComprasParaMes(m).filter(c => c.tipo!=='fixa' && c.parcelas>1 && c.parcelas<999 && getParcAtual(c,m)===c.parcelas);
+    return linha(getMonthLabel(m), 'Sobra prevista: '+formatBRL(sobra)+(fim.length ? ' · Terminam: '+fim.map(c => c.desc+' ('+formatBRL(c.valorParcela)+')').join(', ') : ''), formatBRL(gasto));
+  }).join(''));
+}
+
+function abrirLimpeza() {
+  if (!state.cartoes.length) return alert('Nenhum cartão cadastrado.');
+  const sel = document.getElementById('limparCartao');
+  sel.innerHTML = state.cartoes.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+  if (filtroCartaoAtivo) sel.value = filtroCartaoAtivo;
+  document.getElementById('limparMes').value = state.currentMonth;
+  listarLimpeza(); openModal('modalLimpar');
+}
+
+function itensLimpeza() {
+  const mes = document.getElementById('limparMes').value, cartao = document.getElementById('limparCartao').value;
+  return mes ? getComprasParaMes(mes).filter(c => c.cartaoId===cartao && c.tipo!=='fixa' && c.parcelas<999) : [];
+}
+
+function listarLimpeza() {
+  const itens = itensLimpeza();
+  set('limparLista', itens.map(c => `<div class="linha-ctrl"><span>${c.desc}<small>${c.parcelas>1 ? 'Parcelada em '+c.parcelas+'x: sai de TODOS os meses' : 'À vista'}</small></span><strong>${formatBRL(c.valorParcela)}</strong></div>`).join('') || '<div class="empty-state">Nada para apagar</div>');
+  const b = document.getElementById('limparOk');
+  b.textContent = 'Apagar '+itens.length+' compra(s)'; b.disabled = !itens.length;
+}
+
+async function limparFatura() {
+  const itens = itensLimpeza();
+  if (!confirm('Apagar '+itens.length+' compra(s)? Assinaturas fixas são mantidas.')) return;
+  const copia = itens.map(c => toDB.compra(c));
+  const { error } = await sb.from('compras').delete().in('id', itens.map(c => c.id));
+  if (error) return;
+  closeModal('modalLimpar'); await loadState(); renderAll();
+  toast(copia.length+' compra(s) apagada(s).', 'ok', 'Desfazer', async () => {
+    await sb.from('compras').insert(copia); await loadState(); renderAll();
+  });
+}
+
+function iniciarControle() {
+  document.head.appendChild(document.createElement('style')).textContent =
+    '.linha-ctrl{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px}.linha-ctrl small{display:block;color:var(--text-muted);margin-top:2px}.linha-ctrl strong{white-space:nowrap}';
+  document.getElementById('alertsContainer').insertAdjacentHTML('afterend',
+    '<div class="grid-2"><div class="card"><div class="card-title">⏰ Próximos vencimentos</div><div id="vencimentos"></div></div><div class="card"><div class="card-title">🔮 Próximos 6 meses</div><div id="previsao"></div></div></div>');
+  document.querySelector('[onclick="openModalCompraFixa()"]').insertAdjacentHTML('afterend', '<button class="btn btn-danger" onclick="abrirLimpeza()">🧹 Limpar fatura</button>');
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal-overlay" id="modalLimpar"><div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-title">🧹 Limpar fatura <button class="modal-close" onclick="closeModal('modalLimpar')">✕</button></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Cartão</label><select class="form-select" id="limparCartao" onchange="listarLimpeza()"></select></div>
+    <div class="form-group"><label class="form-label">Mês</label><input type="month" class="form-input" id="limparMes" onchange="listarLimpeza()"></div></div>
+    <div id="limparLista"></div><button class="btn btn-danger" style="width:100%;margin-top:14px" id="limparOk" onclick="limparFatura()"></button></div></div>`);
+
+  // Depois das ações que mudam marcações ou categorias, salva na conta
+  ['togglePagoCompra','togglePagoDespesa','togglePagoCartaoDesp','adicionarCategoria','removerCategoria'].forEach(nome => {
+    const f = window[nome];
+    window[nome] = (...a) => { f(...a); salvarPrefs(); renderControle(); };
+  });
+  const carregar = window.loadState;
+  window.loadState = async () => { await carregarPrefs(); await carregar(); };
+  const painel = window.renderDashboard;
+  window.renderDashboard = () => { painel(); renderControle(); };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && currentUser && !document.querySelector('.modal-overlay.open')) loadState().then(renderAll);
   });
 }

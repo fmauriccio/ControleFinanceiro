@@ -167,8 +167,14 @@
       });
       const duplicado = idx>=0;
       if (duplicado) livres.splice(idx,1);
-      return { ...i, mesInicio, duplicado, categoria: categoria(i.desc, compras),
-               marcado: !duplicado && !i.pagamento && i.valor>0 };
+      // mesmo valor no mesmo mês, com outro nome: deixa o usuário decidir
+      const meses = c => { const [a,b]=c.mesInicio.split('-').map(Number), [y,m]=mesFatura.split('-').map(Number); return (y*12+m)-(a*12+b); };
+      const par = duplicado ? -1 : livres.findIndex(c => Math.abs(centavos(c.valorParcela)-centavos(i.valor))<=2
+        && meses(c)>=0 && (c.tipo==='fixa' || c.parcelas>=999 || meses(c)<c.parcelas));
+      const possivel = par>=0;
+      const parecido = possivel ? livres.splice(par,1)[0].desc : '';
+      return { ...i, mesInicio, duplicado, possivel, parecido, categoria: categoria(i.desc, compras),
+               marcado: !duplicado && !possivel && !i.pagamento && i.valor>0 };
     });
   }
 
@@ -244,13 +250,13 @@
         <td><select class="form-select" data-k="categoria">${getCategorias().map(c=>`<option ${c.nome===l.categoria?'selected':''}>${esc(c.nome)}</option>`).join('')}</select></td>
         <td class="f-parc"><input class="form-input" type="number" min="1" data-k="atual" value="${l.atual}">/<input class="form-input" type="number" min="1" data-k="total" value="${l.total}"></td>
         <td><input class="form-input f-valor" type="number" step="0.01" data-k="valor" value="${l.valor.toFixed(2)}"></td>
-        <td>${l.duplicado?'<span class="tag fat-dup">Já lançado</span>':l.pagamento?'<span class="tag cat-outros">Pagamento</span>':l.valor<0?'<span class="tag cat-outros">Estorno</span>':'<span class="tag cat-essencial">Novo</span>'}</td>
+        <td>${l.duplicado?'<span class="tag fat-dup">Já lançado</span>':l.possivel?`<span class="tag fat-dup" title="Parecido com: ${esc(l.parecido)}">Possível repetido</span><br><small>${esc(l.parecido)}</small>`:l.pagamento?'<span class="tag cat-outros">Pagamento</span>':l.valor<0?'<span class="tag cat-outros">Estorno</span>':'<span class="tag cat-essencial">Novo</span>'}</td>
       </tr>`).join('')}</tbody></table></div>
       <div class="form-group" style="max-width:260px;margin-top:14px"><label class="form-label">Total da fatura (para conferir)</label>
         <input type="number" step="0.01" class="form-input" id="fatTotal" value="${totalArquivo??''}"></div>
       <div id="fatConfere"></div>
       <button class="btn btn-primary" style="width:100%" id="fatImportar"></button>`;
-    $('fatTodos').onchange = e => { linhas.forEach(l=>l.marcado = e.target.checked && !l.duplicado && !l.pagamento); desenhar(); };
+    $('fatTodos').onchange = e => { linhas.forEach(l=>l.marcado = e.target.checked && !l.duplicado && !l.possivel && !l.pagamento); desenhar(); };
     $('fatTotal').oninput = e => { totalArquivo = e.target.value===''?null:Number(e.target.value); resumo(); };
     $('fatImportar').onclick = importar;
     resumo();
