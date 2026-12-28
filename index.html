@@ -6,6 +6,8 @@
 <title>FamilyFinance</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";</script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -294,6 +296,40 @@
   /* User chip in topbar */
   .user-chip { display:flex; align-items:center; gap:8px; background:var(--bg-card); border:1px solid var(--border); border-radius:20px; padding:5px 12px 5px 8px; font-size:13px; font-weight:600; color:var(--text-secondary); }
   .user-avatar { width:26px; height:26px; border-radius:50%; background:rgba(0,229,160,.2); color:var(--accent-green); display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; }
+
+  /* Importação, avisos, tema claro e celular */
+  .modal.modal-larga { max-width:980px; }
+  .drop { display:block; border:2px dashed var(--border-accent); border-radius:var(--radius); padding:28px; text-align:center; cursor:pointer; color:var(--text-secondary); margin-bottom:14px; }
+  .drop:hover { background:rgba(0,229,160,.06); }
+  .fat-tabela { max-height:42vh; overflow:auto; }
+  .fat-tabela td { padding:6px; }
+  .fat-tabela .form-input, .fat-tabela .form-select { padding:6px 8px; min-width:120px; }
+  .fat-tabela .f-desc { min-width:190px; }
+  .fat-tabela .f-valor { min-width:100px; }
+  .f-parc { white-space:nowrap; }
+  .fat-tabela .f-parc .form-input { width:52px; min-width:0; }
+  .fat-tabela tr.fora { opacity:.55; }
+  .fat-dup { background:rgba(255,209,102,.15); color:var(--accent-yellow); }
+  .busca { max-width:320px; margin-bottom:12px; }
+  #toasts { position:fixed; right:16px; bottom:16px; z-index:100000; display:flex; flex-direction:column; gap:8px; max-width:calc(100vw - 32px); }
+  .toast { display:flex; gap:12px; align-items:center; padding:12px 16px; border-radius:var(--radius-sm); background:var(--bg-card); border:1px solid var(--border); border-left:4px solid var(--accent-red); box-shadow:var(--shadow); font-size:13px; animation:slideUp .25s ease; }
+  .toast.ok { border-left-color:var(--accent-green); }
+  .toast button { background:none; border:0; color:var(--accent-green); font-weight:800; cursor:pointer; }
+  body.claro { --bg-primary:#f4f6fb; --bg-secondary:#fff; --bg-card:#fff; --bg-card-hover:#eef1f8; --text-primary:#141928; --text-secondary:#475069; --text-muted:#6b7389; --border:rgba(20,25,40,.12); --shadow:0 8px 24px rgba(20,25,40,.1); --accent-green:#00865e; --accent-blue:#1d63c9; --accent-yellow:#946200; }
+  body.claro .topbar { background:rgba(255,255,255,.92); }
+  body.claro .form-select option { background:#fff; }
+  body.claro .credit-card-visual { color:#fff; }
+  .bottom-nav { display:none; }
+  @media (max-width:640px) {
+    .bottom-nav { display:flex; position:fixed; left:0; right:0; bottom:0; z-index:90; background:var(--bg-secondary); border-top:1px solid var(--border); justify-content:space-around; padding:8px 0; }
+    .bottom-nav button { background:none; border:0; color:var(--text-secondary); font-size:11px; display:flex; flex-direction:column; align-items:center; gap:2px; }
+    .bottom-nav b { font-size:18px; }
+    .content { padding-bottom:90px; }
+    .topbar { flex-wrap:wrap; gap:8px; }
+    .topbar-actions { flex-wrap:wrap; }
+    #userChip { display:none; }
+    #toasts { bottom:80px; }
+  }
 </style>
 </head>
 <body>
@@ -307,42 +343,21 @@
       <button class="auth-tab active" id="tabLogin"    onclick="switchAuthTab('login')">Entrar</button>
       <button class="auth-tab"        id="tabCadastro" onclick="switchAuthTab('cadastro')">Cadastrar</button>
     </div>
-
-    <!-- LOGIN -->
-    <div class="auth-panel active" id="panelLogin">
-      <div class="auth-error"   id="loginError"></div>
-      <div class="form-group">
-        <label class="form-label">Usuário</label>
-        <input type="text" class="form-input" id="loginUser" placeholder="Seu usuário" autocomplete="username">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Senha</label>
-        <input type="password" class="form-input" id="loginPass" placeholder="4 a 8 dígitos" maxlength="8" inputmode="numeric" autocomplete="current-password">
-        <div class="auth-hint">Apenas números, de 4 a 8 dígitos</div>
-      </div>
-      <button class="btn btn-primary" style="width:100%;margin-top:8px;" onclick="doLogin()">Entrar</button>
-    </div>
-
-    <!-- CADASTRO -->
-    <div class="auth-panel" id="panelCadastro">
-      <div class="auth-error"   id="cadastroError"></div>
-      <div class="auth-success" id="cadastroOk">Usuário cadastrado! Faça o login.</div>
-      <div class="form-group">
-        <label class="form-label">Usuário</label>
-        <input type="text" class="form-input" id="cadastroUser" placeholder="Escolha um nome de usuário" autocomplete="username">
-        <div class="auth-hint">Qualquer caractere é aceito</div>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Senha</label>
-        <input type="password" class="form-input" id="cadastroPass" placeholder="4 a 8 dígitos numéricos" maxlength="8" inputmode="numeric" autocomplete="new-password">
-        <div class="auth-hint">Apenas números, de 4 a 8 dígitos</div>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Confirmar Senha</label>
-        <input type="password" class="form-input" id="cadastroPass2" placeholder="Repita a senha" maxlength="8" inputmode="numeric" autocomplete="new-password">
-      </div>
-      <button class="btn btn-primary" style="width:100%;margin-top:8px;" onclick="doCadastro()">Cadastrar</button>
-    </div>
+    <form class="auth-panel active" id="panelLogin" onsubmit="doLogin();return false">
+      <div class="auth-error" id="loginError"></div>
+      <div class="form-group"><label class="form-label">E-mail</label><input type="email" class="form-input" id="loginUser" autocomplete="username" required></div>
+      <div class="form-group"><label class="form-label">Senha</label><input type="password" class="form-input" id="loginPass" autocomplete="current-password" required></div>
+      <button class="btn btn-primary" style="width:100%;margin-top:8px;">Entrar</button>
+      <button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-top:10px;" onclick="esqueciSenha()">Esqueci a senha</button>
+    </form>
+    <form class="auth-panel" id="panelCadastro" onsubmit="doCadastro();return false">
+      <div class="auth-error" id="cadastroError"></div>
+      <div class="auth-success" id="cadastroOk"></div>
+      <div class="form-group"><label class="form-label">E-mail</label><input type="email" class="form-input" id="cadastroUser" autocomplete="username" required></div>
+      <div class="form-group"><label class="form-label">Senha</label><input type="password" class="form-input" id="cadastroPass" autocomplete="new-password" minlength="8" required><div class="auth-hint">Mínimo de 8 caracteres</div></div>
+      <div class="form-group"><label class="form-label">Confirmar senha</label><input type="password" class="form-input" id="cadastroPass2" autocomplete="new-password" required></div>
+      <button class="btn btn-primary" style="width:100%;margin-top:8px;">Cadastrar</button>
+    </form>
   </div>
 </div>
 
@@ -391,6 +406,8 @@
     </div>
     <div class="topbar-actions">
       <div class="user-chip" id="userChip"><div class="user-avatar" id="userAvatar">?</div><span id="userNameLabel">—</span></div>
+      <button class="btn btn-secondary btn-sm" onclick="alternarTema()" title="Tema claro/escuro">🌓</button>
+      <button class="btn btn-primary btn-sm" onclick="abrirImportacao()">📄 Importar fatura</button>
       <button class="btn btn-secondary btn-sm" onclick="openModalDespesa()">+ Despesa</button>
       <button class="btn btn-primary btn-sm"   onclick="openModalByPage()">+ Adicionar</button>
       <button class="btn btn-danger btn-sm"    onclick="doLogout()" title="Sair">⎋ Sair</button>
@@ -539,7 +556,8 @@
     <!-- ===== CARTÕES ===== -->
     <div class="page" id="page-cartoes">
       <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
-        <button class="btn btn-primary"   onclick="openModalCartao()">+ Novo Cartão</button>
+        <button class="btn btn-primary"   onclick="abrirImportacao()">📄 Importar fatura</button>
+        <button class="btn btn-secondary" onclick="openModalCartao()">+ Novo Cartão</button>
         <button class="btn btn-secondary" onclick="openModalCompra()">+ Registrar Compra</button>
         <button class="btn btn-secondary" onclick="openModalCompraFixa()">📌 Despesa Fixa no Cartão</button>
       </div>
@@ -743,6 +761,8 @@
 
   </div><!-- .content -->
 </main>
+
+<nav class="bottom-nav"><button onclick="showPage('dashboard')"><b>📊</b>Início</button><button onclick="showPage('despesas')"><b>💸</b>Despesas</button><button onclick="showPage('cartoes')"><b>💳</b>Cartões</button><button onclick="showPage('relatorios')"><b>📈</b>Relatórios</button><button onclick="abrirImportacao()"><b>📄</b>Fatura</button></nav>
 
 <!-- ========== MODALS ========== -->
 
@@ -1156,19 +1176,25 @@
 </div>
 
 <!-- ========== JAVASCRIPT ========== -->
+<script src="js/interface.js"></script>
 <script>
 // ==========================================================
 //  CONFIGURAÇÃO SUPABASE — altere URL e KEY conforme o seu projeto
 // ==========================================================
 const SUPABASE_URL = 'https://hlbwvxsqihepqjcsomtv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_GH1BVJY0I_CqlybFY2gs5A_HHQFf8Xf';
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global:{ fetch: async (url, op) => {
+  const r = await fetch(url, op);
+  if (!r.ok && String(url).includes('/rest/')) toast('O banco recusou a operação (' + r.status + '). Nada foi salvo ou carregado.');
+  return r;
+} } });
+const hojeLocal = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10); };
 
 // ==========================================================
 //  STATE
 // ==========================================================
 let currentPage  = 'dashboard';
-let cartaoMesView = new Date().toISOString().slice(0,7);
+let cartaoMesView = hojeLocal().slice(0,7);
 let fluxoAno     = new Date().getFullYear();
 
 let state = {
@@ -1178,7 +1204,7 @@ let state = {
   compras:      [],
   metas:        [],
   rendasExtras: [],
-  currentMonth: localStorage.getItem('ff_month') || new Date().toISOString().slice(0,7)
+  currentMonth: localStorage.getItem('ff_month') || hojeLocal().slice(0,7)
 };
 
 // Estado local (não vai para o banco)
@@ -1201,7 +1227,8 @@ function saveCats() { localStorage.setItem('ff_cats', JSON.stringify(categoriasC
 //  DB ↔ JS MAPPERS
 //  Supabase usa snake_case; JS usa camelCase
 // ==========================================================
-const fromDB = {
+const limpo = v => typeof v === 'string' ? v.replace(/[<>"'`]/g, c => ({'<':'‹','>':'›','"':'”',"'":'’','`':'’'}[c])) : v;
+const fromDBbruto = {
   rendaExtra: r => ({ id:r.id, desc:r.descricao, valor:r.valor, pessoa:r.pessoa, tipo:r.tipo, meses:r.meses||1, mes:r.mes }),
   despesa: r => ({ id:r.id, desc:r.descricao, valor:r.valor, categoria:r.categoria, tipo:r.tipo, pessoa:r.pessoa, grupo:r.grupo, mes:r.mes, meses:r.meses||null }),
   cartao:  r => ({ id:r.id, nome:r.nome, limite:r.limite, cor:r.cor, melhorDia:r.melhor_dia, vencimento:r.vencimento, diasAntes:r.dias_antes||7 }),
@@ -1209,6 +1236,9 @@ const fromDB = {
   meta:    r => ({ id:r.id, nome:r.nome, emoji:r.emoji, valor:r.valor, atual:r.atual, data:r.data_limite }),
   membro:  r => ({ id:r.id, nome:r.nome, emoji:r.emoji, salario:r.salario, extras:r.extras })
 };
+
+const fromDB = Object.fromEntries(Object.entries(fromDBbruto).map(([k, f]) =>
+  [k, r => Object.fromEntries(Object.entries(f(r)).map(([c, v]) => [c, limpo(v)]))]));
 
 const toDB = {
   rendaExtra: r => ({ id:r.id, descricao:r.desc, valor:r.valor, pessoa:r.pessoa, tipo:r.tipo, meses:r.meses||1, mes:r.mes }),
@@ -1225,13 +1255,17 @@ const toDB = {
 async function loadState() {
   showLoading(true);
   try {
+    const tudo = async tabela => {
+      let data = [];
+      for (let i = 0; ; i += 1000) {
+        const r = await sb.from(tabela).select('*').order('id').range(i, i + 999);
+        if (r.error) throw r.error;
+        data = data.concat(r.data);
+        if (r.data.length < 1000) return { data };
+      }
+    };
     const [rm, rd, rc, rco, rme, rre] = await Promise.all([
-      sb.from('membros').select('*'),
-      sb.from('despesas').select('*').order('mes', { ascending:false }),
-      sb.from('cartoes').select('*'),
-      sb.from('compras').select('*'),
-      sb.from('metas').select('*'),
-      sb.from('rendas_extras').select('*').order('mes',{ascending:false})
+      tudo('membros'), tudo('despesas'), tudo('cartoes'), tudo('compras'), tudo('metas'), tudo('rendas_extras')
     ]);
     state.membros      = (rm.data  || []).map(fromDB.membro);
     state.despesas     = (rd.data  || []).map(fromDB.despesa);
@@ -1455,7 +1489,7 @@ function openModalCompra() {
   const sel = document.getElementById('compraCartao');
   sel.innerHTML = state.cartoes.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
   // Data padrão = hoje
-  const hoje = new Date().toISOString().slice(0,10);
+  const hoje = hojeLocal();
   document.getElementById('compraData').value = hoje;
   setTipoCompra('vista');
   ['compraDesc','compraValor','compraParcelas'].forEach(id => { document.getElementById(id).value=''; });
@@ -1818,8 +1852,8 @@ function renderCategoriasLista() {
 }
 
 function adicionarCategoria() {
-  const nome  = document.getElementById('novaCategoriaNome').value.trim();
-  const emoji = document.getElementById('novaCategoriaEmoji').value.trim() || '📦';
+  const nome  = limpo(document.getElementById('novaCategoriaNome').value.trim());
+  const emoji = limpo(document.getElementById('novaCategoriaEmoji').value.trim()) || '📦';
   if (!nome) return;
   if (getCategorias().some(c => c.nome.toLowerCase() === nome.toLowerCase())) { alert('Categoria já existe!'); return; }
   categoriasCustom.push({ nome, emoji });
@@ -1950,7 +1984,7 @@ async function saveEditCompra() {
   const id    = document.getElementById('editCompraId').value;
   const desc  = document.getElementById('editCompraDesc').value.trim();
   const valor = parseFloat(document.getElementById('editCompraValor').value);
-  if (!desc || isNaN(valor) || valor <= 0) { alert('Preencha os campos!'); return; }
+  if (!desc || isNaN(valor) || valor === 0) { alert('Preencha os campos!'); return; }
   const c = state.compras.find(x => x.id === id);
   if (!c) return;
   const parcelas = c.parcelas || 1;
@@ -1960,7 +1994,7 @@ async function saveEditCompra() {
     cartao_id:    document.getElementById('editCompraCartao').value,
     categoria:    document.getElementById('editCompraCategoria').value,
     data_compra:  document.getElementById('editCompraData').value || null,
-    valor_parcela: parseFloat((valor / parcelas).toFixed(2))
+    valor_parcela: (c.tipo === 'fixa' || parcelas >= 999) ? valor : (valor === c.valor ? c.valorParcela : parseFloat((valor / parcelas).toFixed(2)))
   };
   showLoading(true);
   try {
@@ -2216,7 +2250,7 @@ const CARD_DOTS  = { purple:'#a855f7', blue:'#4d9fff', green:'#00e5a0', orange:'
 // Calcula o comprometimento real do cartão: soma de todas as parcelas futuras em aberto
 function getLimiteComprometido(cartaoId) {
   const hoje = new Date();
-  const mesAtual = hoje.toISOString().slice(0,7);
+  const mesAtual = hojeLocal().slice(0,7);
   // Soma todas as parcelas restantes de todas as compras deste cartão
   return state.compras
     .filter(c => c.cartaoId === cartaoId)
@@ -2224,7 +2258,7 @@ function getLimiteComprometido(cartaoId) {
       const [sy, smo] = c.mesInicio.split('-').map(Number);
       const [ay, amo] = mesAtual.split('-').map(Number);
       const parcelasPagas = Math.max(0, (ay*12+amo) - (sy*12+smo)); // parcelas já passadas
-      const parcelasRestantes = Math.max(0, c.parcelas - parcelasPagas);
+      const parcelasRestantes = (c.tipo === 'fixa' || c.parcelas >= 999) ? 1 : Math.max(0, c.parcelas - parcelasPagas);
       return total + (parcelasRestantes * c.valorParcela);
     }, 0);
 }
@@ -2713,7 +2747,7 @@ function renderFluxoCaixa() {
   // Table
   const tbody=document.getElementById('fluxoBody');
   if(!tbody) return;
-  const nowMes=new Date().toISOString().slice(0,7);
+  const nowMes=hojeLocal().slice(0,7);
   tbody.innerHTML=months.map((m,i)=>{
     const isCur=m===nowMes, saldo=saldos[i], taxa=entradas[i]>0?Math.round(saidas[i]/entradas[i]*100):0;
     return `<tr class="${isCur?'cf-highlight':''}">
@@ -2746,12 +2780,6 @@ let currentUser = null;
 
 // Utilitário: hash simples (djb2) — não é criptografia forte,
 // mas evita senhas em texto puro no banco.
-function hashSenha(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = (h * 33) ^ s.charCodeAt(i);
-  return (h >>> 0).toString(16);
-}
-
 function switchAuthTab(tab) {
   document.getElementById('tabLogin').classList.toggle('active', tab==='login');
   document.getElementById('tabCadastro').classList.toggle('active', tab==='cadastro');
@@ -2776,87 +2804,59 @@ function hideAuthMsg(id) {
 
 async function doLogin() {
   hideAuthMsg('loginError');
-  const usuario = document.getElementById('loginUser').value.trim();
-  const senha   = document.getElementById('loginPass').value;
-
-  if (!usuario) return showAuthError('loginError', 'Informe o usuário.');
-  if (!/^\d{4,8}$/.test(senha)) return showAuthError('loginError', 'Senha deve ter de 4 a 8 dígitos numéricos.');
-
-  const hash = hashSenha(senha);
-  const { data, error } = await sb.from('usuarios').select('id, usuario').eq('usuario', usuario).eq('senha_hash', hash).maybeSingle();
-
-  if (error || !data) return showAuthError('loginError', 'Usuário ou senha incorretos.');
-
-  currentUser = { id: data.id, nome: data.usuario };
-  localStorage.setItem('ff_user', JSON.stringify(currentUser));
-  enterApp();
+  const { error } = await sb.auth.signInWithPassword({
+    email: document.getElementById('loginUser').value.trim(),
+    password: document.getElementById('loginPass').value });
+  if (error) showAuthError('loginError', /confirm/i.test(error.message) ? 'Confirme seu e-mail antes de entrar.' : 'E-mail ou senha incorretos.');
 }
 
 async function doCadastro() {
-  hideAuthMsg('cadastroError');
-  hideAuthMsg('cadastroOk');
-  const usuario = document.getElementById('cadastroUser').value.trim();
-  const senha   = document.getElementById('cadastroPass').value;
-  const senha2  = document.getElementById('cadastroPass2').value;
-
-  if (!usuario) return showAuthError('cadastroError', 'Informe um nome de usuário.');
-  if (!/^\d{4,8}$/.test(senha)) return showAuthError('cadastroError', 'Senha deve ter de 4 a 8 dígitos numéricos.');
-  if (senha !== senha2) return showAuthError('cadastroError', 'As senhas não conferem.');
-
-  // Verifica se usuário já existe
-  const { data: existe } = await sb.from('usuarios').select('id').eq('usuario', usuario).maybeSingle();
-  if (existe) return showAuthError('cadastroError', 'Esse usuário já está cadastrado.');
-
-  const hash = hashSenha(senha);
-  const { error } = await sb.from('usuarios').insert({ usuario, senha_hash: hash });
-  if (error) return showAuthError('cadastroError', 'Erro ao cadastrar. Tente novamente.');
-
-  document.getElementById('cadastroUser').value = '';
-  document.getElementById('cadastroPass').value = '';
-  document.getElementById('cadastroPass2').value = '';
+  hideAuthMsg('cadastroError'); hideAuthMsg('cadastroOk');
+  const email = document.getElementById('cadastroUser').value.trim();
+  const senha = document.getElementById('cadastroPass').value;
+  if (senha.length < 8) return showAuthError('cadastroError', 'A senha precisa de pelo menos 8 caracteres.');
+  if (senha !== document.getElementById('cadastroPass2').value) return showAuthError('cadastroError', 'As senhas não conferem.');
+  const { error } = await sb.auth.signUp({ email, password: senha, options:{ emailRedirectTo: location.href.split('#')[0] } });
+  if (error) return showAuthError('cadastroError', 'Não foi possível cadastrar: ' + error.message);
   const ok = document.getElementById('cadastroOk');
-  ok.textContent = 'Usuário cadastrado com sucesso! Faça o login.';
+  ok.textContent = 'Conta criada. Se chegar um e-mail de confirmação, clique no link antes de entrar.';
   ok.classList.add('show');
-  setTimeout(() => switchAuthTab('login'), 1800);
 }
 
-function doLogout() {
-  currentUser = null;
-  localStorage.removeItem('ff_user');
-  document.getElementById('authScreen').classList.remove('hidden');
-  document.getElementById('loginUser').value = '';
-  document.getElementById('loginPass').value = '';
-  switchAuthTab('login');
+async function esqueciSenha() {
+  const email = document.getElementById('loginUser').value.trim();
+  if (!email) return showAuthError('loginError', 'Digite seu e-mail primeiro.');
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] });
+  if (!error) toast('Enviamos um link para redefinir a senha.', 'ok');
 }
+
+async function doLogout() { await sb.auth.signOut(); location.reload(); }
 
 function enterApp() {
   document.getElementById('authScreen').classList.add('hidden');
-  // Atualiza chip do usuário na topbar
-  if (currentUser) {
-    document.getElementById('userNameLabel').textContent = currentUser.nome;
-    document.getElementById('userAvatar').textContent = currentUser.nome.charAt(0).toUpperCase();
-  }
-  // Inicializa o app normalmente
+  document.getElementById('userNameLabel').textContent = currentUser.nome;
+  document.getElementById('userAvatar').textContent = currentUser.nome.charAt(0).toUpperCase();
   document.getElementById('monthLabel').textContent = getMonthLabel(state.currentMonth);
   cartaoMesView = state.currentMonth;
   document.getElementById('fluxoAnoLabel').textContent = String(fluxoAno);
   loadState().then(() => renderAll());
 }
 
-// ==========================================================
-//  INIT — verifica sessão salva
-// ==========================================================
-(function() {
-  const saved = localStorage.getItem('ff_user');
-  if (saved) {
-    try {
-      currentUser = JSON.parse(saved);
-      enterApp();
-      return;
-    } catch(e) { localStorage.removeItem('ff_user'); }
+// INIT
+iniciarInterface();
+localStorage.removeItem('ff_user');
+showLoading(false);
+sb.auth.onAuthStateChange((evento, sessao) => setTimeout(async () => {
+  if (evento === 'PASSWORD_RECOVERY') {
+    const nova = prompt('Nova senha (mínimo 8 caracteres):');
+    if (nova) { const { error } = await sb.auth.updateUser({ password: nova }); if (!error) toast('Senha alterada.', 'ok'); }
   }
-  // Nenhuma sessão — mantém tela de auth visível
-})();
+  if (sessao && !currentUser) {
+    currentUser = { id: sessao.user.id, nome: sessao.user.email.split('@')[0] };
+    enterApp();
+  }
+}));
 </script>
+<script src="js/importar-fatura.js"></script>
 </body>
 </html>
