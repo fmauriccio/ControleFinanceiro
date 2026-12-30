@@ -252,6 +252,64 @@
     input.oninput = () => { apagar.disabled = input.value.trim() !== 'EXCLUIR'; };
     acoes.append(botao('Cancelar', 'btn-secondary', j.fechar), botao('Baixar backup', 'btn-secondary', baixarBackup), apagar);
   }
+  // ---------- Notificações de vencimento ----------
+  const suportaAviso = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const inscricaoAtual = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  async function chamarAvisos(acao) {
+    const r = await sb.functions.invoke('avisos', { body: { acao } });
+    if (r.error) throw r.error;
+    return r.data;
+  }
+  async function ativarAvisos() {
+    // o pedido de permissão precisa ser a primeira coisa após o toque (exigência do iPhone)
+    if (await Notification.requestPermission() !== 'granted') return toast('Permita as notificações nas configurações do aparelho.');
+    try {
+      const { chave } = await chamarAvisos('chave');
+      const reg = await navigator.serviceWorker.ready;
+      await (await reg.pushManager.getSubscription())?.unsubscribe();
+      const bytes = Uint8Array.from(atob(chave.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      const nova = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+      ok(await sb.from('push_inscricoes').upsert({ endpoint: nova.endpoint, user_id: currentUser.id, inscricao: nova.toJSON() }));
+      toast('Notificações ativadas neste aparelho.', 'ok');
+      return true;
+    } catch (e) { console.error(e); toast('Não foi possível ativar. Confira a função "avisos" e o 06_notificacoes.sql.'); }
+  }
+  async function desativarAvisos() {
+    try {
+      const atual = await inscricaoAtual();
+      if (!atual) return;
+      await sb.from('push_inscricoes').delete().eq('endpoint', atual.endpoint);
+      await atual.unsubscribe();
+    } catch (e) { console.error(e); }
+  }
+  function secaoAvisos() {
+    const caixa = el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, el('strong', {}, 'Avisos de vencimento'));
+    if (!suportaAviso()) {
+      caixa.append(el('p', {}, 'Este navegador não permite notificações. No iPhone, adicione o app à Tela de Início e abra por lá.'));
+      return caixa;
+    }
+    const estado = el('p', { style: 'margin:0' }, 'Verificando…'), acoes = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' });
+    caixa.append(estado, acoes);
+    const desenhar = async () => {
+      const ligado = Notification.permission === 'granted' && !!(await inscricaoAtual());
+      estado.textContent = ligado ? 'Ativados neste aparelho: todo dia às 9h, se houver algo a vencer ou atrasado.' : 'Desativados neste aparelho.';
+      acoes.replaceChildren(...(ligado ? [
+        botao('Enviar teste', 'btn-primary btn-sm', async () => {
+          try {
+            const r = await chamarAvisos('teste');
+            toast(r.enviados ? 'Teste enviado.' : 'Nenhum aparelho recebeu. Desative e ative de novo.', r.enviados ? 'ok' : 'erro');
+          } catch (e) { console.error(e); toast('Falha ao enviar o teste.'); }
+        }),
+        botao('Desativar', 'btn-secondary btn-sm', async () => { await desativarAvisos(); desenhar(); })
+      ] : [botao('Ativar neste aparelho', 'btn-primary btn-sm', async () => { await ativarAvisos(); desenhar(); })]));
+    };
+    desenhar();
+    return caixa;
+  }
+  // Ao sair, este aparelho para de receber avisos da conta
+  const sair = window.doLogout;
+  window.doLogout = async (...a) => { if (suportaAviso()) await Promise.race([desativarAvisos(), new Promise(r => setTimeout(r, 3000))]); return sair(...a); };
+
   window.abrirConta = function () {
     const senha = (id, rotulo) => [el('label', { for: id }, rotulo), el('input', { type: 'password', id, class: 'form-input', autocomplete: 'new-password', style: 'margin-bottom:10px' })];
     const [l1, s1] = senha('novaSenha', 'Nova senha'), [l2, s2] = senha('novaSenha2', 'Repita a nova senha');
@@ -263,6 +321,7 @@
         if (r.error) return toast('Não foi possível trocar a senha: ' + r.error.message);
         s1.value = s2.value = ''; toast('Senha alterada.', 'ok');
       }),
+      el('hr'), secaoAvisos(),
       el('hr'), botao('Baixar backup completo', 'btn-secondary', baixarBackup),
       el('hr'), botao('Excluir minha conta', 'btn-danger', excluirConta));
   };
