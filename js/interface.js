@@ -188,7 +188,8 @@ let prefsProntas = false, fila = Promise.resolve();
 function salvarPrefs() {
   if (!prefsProntas) return;
   const linha = { user_id: currentUser.id, pago: pagoState, desp_pago: despPagoState, categorias: categoriasCustom };
-  fila = fila.then(() => sb.from('preferencias').upsert(linha));
+  const falhou = () => toast('Não foi possível salvar na sua conta. Verifique a internet e marque de novo.');
+  fila = fila.then(() => sb.from('preferencias').upsert(linha)).then(r => { if (r?.error) falhou(); }).catch(falhou);
 }
 
 async function carregarPrefs() {
@@ -201,48 +202,68 @@ async function carregarPrefs() {
   localStorage.setItem('ff_dono', currentUser.id);
   await fila;
   const { data, error } = await sb.from('preferencias').select('*').maybeSingle();
-  if (error) { prefsProntas = false; return; }   // SQL 03 ainda não rodado
+  if (error) return;   // SQL 03 ainda não rodado
   prefsProntas = true;
   if (!data) return salvarPrefs();               // primeira vez: envia o que está neste aparelho
   pagoState = data.pago; despPagoState = data.desp_pago;
   categoriasCustom = data.categorias.map(c => ({ nome: limpo(c.nome), emoji: limpo(c.emoji) }));
 }
 
+const proximoMes = mes => { const [y,m] = mes.split('-').map(Number); return m===12 ? (y+1)+'-01' : y+'-'+String(m+1).padStart(2,'0'); };
+// Meses desde o primeiro lançamento até o mês "fim": nada fica para trás sem ser marcado como pago
+function mesesAte(fim) {
+  const inicios = state.compras.map(c => c.mesInicio).concat(state.despesas.map(d => d.mes)).filter(m => /^\d{4}-\d{2}$/.test(m));
+  let mes = inicios.sort()[0] || fim;
+  const meses = [];
+  for (; mes <= fim && meses.length < 240; mes = proximoMes(mes)) meses.push(mes);
+  return meses;
+}
+const despesaPaga = (d, mes) => !!despPagoState['D_'+d.id+'_'+mes];
+const compraPaga = (c, mes) => !!pagoState[c.id+'_'+mes];
+const aPagar = mes => getDespesasMes(mes).filter(d => !despesaPaga(d,mes)).reduce((s,d) => s+d.valor, 0)
+  + getComprasParaMes(mes).filter(c => !compraPaga(c,mes)).reduce((s,c) => s+c.valorParcela, 0);
+
 function proximosVencimentos() {
-  const hoje = new Date(hojeLocal()+'T12:00:00'), itens = [];
-  [0,1].forEach(n => {
-    const d = new Date(hoje.getFullYear(), hoje.getMonth()+n, 1, 12);
-    const mes = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-    const ultimo = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
-    const add = (dia, nome, valor, pago) => {
-      const data = new Date(d.getFullYear(), d.getMonth(), Math.min(dia,ultimo), 12);
+  const hoje = new Date(hojeLocal()+'T12:00:00'), atual = hojeLocal().slice(0,7), itens = [];
+  mesesAte(proximoMes(atual)).forEach(mes => {
+    const [y,m] = mes.split('-').map(Number), ultimo = new Date(y, m, 0).getDate();
+    const add = (dia, nome, valor, alvo) => {
+      if (!dia && mes > atual) return;
+      const data = new Date(y, m-1, Math.min(dia||ultimo, ultimo), 12);
       const dias = Math.round((data-hoje)/86400000);
-      if (!pago && dias <= 15) itens.push({ nome, valor, dias, data });
+      if (mes < atual || !dia || dias <= 15) itens.push({ nome, valor, dias, data, mes, alvo, semDia: !dia });
     };
-    getDespesasMes(mes).filter(x => x.diaVenc).forEach(x => add(x.diaVenc, x.desc, x.valor, despPagoState['D_'+x.id+'_'+mes]));
+    getDespesasMes(mes).filter(x => !despesaPaga(x,mes)).forEach(x => add(x.diaVenc, x.desc, x.valor, ['despesa', x.id, mes]));
     state.cartoes.forEach(c => {
-      const total = getComprasParaMes(mes).filter(x => x.cartaoId===c.id).reduce((s,x) => s+x.valorParcela, 0);
-      if (total > 0) add(c.vencimento, 'Fatura '+c.nome, total, despPagoState['CART_'+c.id+'_'+mes]);
+      const total = getComprasParaMes(mes).filter(x => x.cartaoId===c.id && !compraPaga(x,mes)).reduce((s,x) => s+x.valorParcela, 0);
+      if (total > 0) add(c.vencimento, 'Fatura '+c.nome, total, ['cartao', c.id, mes]);
     });
   });
   return itens.sort((a,b) => a.data-b.data);
 }
 
+let verTodasPendencias = false;
 function renderControle() {
   const linha = (a,b,c) => `<div class="linha-ctrl"><span>${a}<small>${b}</small></span><strong>${c}</strong></div>`;
-  const venc = proximosVencimentos();
-  set('vencimentos', venc.length ? venc.map(v => linha(v.nome,
-    (v.dias<0 ? '🔴 Atrasado há '+(-v.dias)+'d' : v.dias===0 ? '⚠️ Vence hoje' : 'Vence em '+v.dias+'d')+' · '+v.data.toLocaleDateString('pt-BR'),
-    formatBRL(v.valor))).join('') : '<div class="empty-state">Nada em aberto nos próximos 15 dias</div>');
+  const venc = proximosVencimentos(), atual = hojeLocal().slice(0,7);
+  const anteriores = venc.filter(v => v.mes < atual).length;
+  const situacao = v => v.semDia ? 'Sem dia definido · '+getMonthLabel(v.mes)
+    : (v.dias<0 ? 'Atrasado há '+(-v.dias)+'d' : v.dias===0 ? 'Vence hoje' : 'Vence em '+v.dias+'d')+' · '+v.data.toLocaleDateString('pt-BR');
+  let html = venc.slice(0, verTodasPendencias ? venc.length : 8).map(v => linha(v.nome, situacao(v),
+    formatBRL(v.valor)+` <button class="btn btn-secondary btn-sm" onclick="pagar('${v.alvo[0]}','${v.alvo[1]}','${v.alvo[2]}')">Paguei</button>`)).join('');
+  if (venc.length > 8) html += `<button class="btn btn-secondary btn-sm" style="margin-top:10px;margin-right:8px" onclick="verTodasPendencias=!verTodasPendencias;renderControle()">${verTodasPendencias ? 'Mostrar menos' : 'Ver todas ('+venc.length+')'}</button>`;
+  if (anteriores) html += `<button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="pagarAnteriores()">Marcar ${anteriores} de meses anteriores como pagas</button>`;
+  set('vencimentos', html || '<div class="empty-state">Nada pendente nem vencendo nos próximos 15 dias</div>');
 
-  let mes = hojeLocal().slice(0,7);
+  let mes = atual;
   const meses = [];
-  for (let i=0;i<6;i++) { const [y,m] = mes.split('-').map(Number); mes = m===12 ? (y+1)+'-01' : y+'-'+String(m+1).padStart(2,'0'); meses.push(mes); }
-  set('previsao', meses.map(m => {
-    const gasto = getTotalDesp(m)+getTotalComp(m), sobra = getRendaTotal(m)-gasto;
+  for (let i=0;i<6;i++) { mes = proximoMes(mes); meses.push(mes); }
+  // mês sem nada a pagar (tudo marcado) sai da lista
+  set('previsao', meses.filter(m => aPagar(m) > 0).map(m => {
+    const sobra = getRendaTotal(m)-getTotalDesp(m)-getTotalComp(m);
     const fim = getComprasParaMes(m).filter(c => c.tipo!=='fixa' && c.parcelas>1 && c.parcelas<999 && getParcAtual(c,m)===c.parcelas);
-    return linha(getMonthLabel(m), 'Sobra prevista: '+formatBRL(sobra)+(fim.length ? ' · Terminam: '+fim.map(c => c.desc+' ('+formatBRL(c.valorParcela)+')').join(', ') : ''), formatBRL(gasto));
-  }).join(''));
+    return linha(getMonthLabel(m), 'Sobra prevista: '+formatBRL(sobra)+(fim.length ? ' · Terminam: '+fim.map(c => c.desc+' ('+formatBRL(c.valorParcela)+')').join(', ') : ''), formatBRL(aPagar(m)));
+  }).join('') || '<div class="empty-state">Nada a pagar nos próximos 6 meses</div>');
 }
 
 function abrirLimpeza() {

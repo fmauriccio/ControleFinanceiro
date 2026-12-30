@@ -204,7 +204,7 @@
     const meses = Array.from({ length: 12 }, (_, i) => somaMes(mesReal(), i + 1));
     const b = bloco('page-relatorios', 'blocoParcelas');
     const canvas = el('canvas', { id: 'chartParcelas', role: 'img', 'aria-label': 'Parcelas e assinaturas dos cartões comparadas à renda nos próximos 12 meses' });
-    const lista = meses.map(m => [m, getTotalComp(m), getRendaTotal(m)]);
+    const lista = meses.map(m => [m, soma(getComprasParaMes(m).filter(c => !pagoState[c.id + '_' + m]).map(c => c.valorParcela)), getRendaTotal(m)]);
     b.append(topo('Cartões já comprometidos: próximos 12 meses'), el('div', { style: 'height:260px' }, canvas),
       el('details', { style: 'margin-top:10px;font-size:13px' }, el('summary', {}, 'Ver valores'),
         ...lista.map(([m, v, r]) => el('div', { style: 'display:flex;justify-content:space-between;padding:4px 0' },
@@ -285,11 +285,129 @@
   const chip = $('userChip');
   if (chip) { chip.tabIndex = 0; chip.role = 'button'; chip.title = 'Minha conta'; chip.onclick = () => abrirConta(); chip.onkeydown = e => { if (e.key === 'Enter') abrirConta(); }; }
 
+  // ---------- Pagamentos: o que está marcado como pago sai do comprometido ----------
+  // Cada compra/mês tem sua marca; a fatura está paga quando todas as compras dela estão.
+  const chaveFatura = (cartao, mes) => 'CART_' + cartao + '_' + mes;
+  const itensFatura = (cartao, mes) => getComprasParaMes(mes).filter(c => c.cartaoId === cartao);
+  function preparar(cartao, mes) {   // marcações antigas, feitas só na fatura
+    const itens = itensFatura(cartao, mes);
+    if (despPagoState[chaveFatura(cartao, mes)] && itens.every(c => pagoState[c.id + '_' + mes] === undefined))
+      itens.forEach(c => { pagoState[c.id + '_' + mes] = true; });
+    return itens;
+  }
+  function sincronizar() {
+    const meses = new Set(mesesAte(somaMes(mesReal(), 1)).concat(state.currentMonth));
+    state.cartoes.forEach(c => meses.forEach(m => {
+      const itens = preparar(c.id, m);
+      if (itens.length) despPagoState[chaveFatura(c.id, m)] = itens.every(x => pagoState[x.id + '_' + m]);
+    }));
+  }
+  function guardar() {
+    localStorage.setItem('ff_pago', JSON.stringify(pagoState));
+    localStorage.setItem('ff_despPago', JSON.stringify(despPagoState));
+    salvarPrefs();
+    renderAll();
+  }
+  function marcarFatura(cartao, mes, pago) {
+    preparar(cartao, mes).forEach(c => { pagoState[c.id + '_' + mes] = pago; });
+    despPagoState[chaveFatura(cartao, mes)] = pago;
+    guardar();
+  }
+  window.togglePagoCartaoDesp = cartao => {
+    const mes = state.currentMonth, itens = preparar(cartao, mes);
+    marcarFatura(cartao, mes, !(itens.length && itens.every(c => pagoState[c.id + '_' + mes])));
+  };
+  window.togglePagoCompra = id => {
+    const mes = state.currentMonth, compra = state.compras.find(c => c.id === id);
+    if (!compra) return;
+    preparar(compra.cartaoId, mes);
+    pagoState[id + '_' + mes] = !pagoState[id + '_' + mes];
+    despPagoState[chaveFatura(compra.cartaoId, mes)] = itensFatura(compra.cartaoId, mes).every(c => pagoState[c.id + '_' + mes]);
+    guardar();
+  };
+  window.pagar = (tipo, id, mes) => {
+    const marcar = pago => {
+      if (tipo === 'cartao') return marcarFatura(id, mes, pago);
+      despPagoState['D_' + id + '_' + mes] = pago; guardar();
+    };
+    marcar(true);
+    toast('Marcado como pago.', 'ok', 'Desfazer', () => marcar(false));
+  };
+
+  // Comprometido = tudo o que ainda não foi marcado como pago, de meses passados e futuros
+  window.getLimiteComprometido = cartao => {
+    const atual = mesReal();
+    let ultimo = somaMes(atual, 1);
+    state.compras.filter(c => c.cartaoId === cartao).forEach(c => {
+      // assinatura fixa conta até o mês atual (ou o mês em que começa); parcelada, até a última parcela
+      const fim = c.tipo === 'fixa' || c.parcelas >= 999 ? (c.mesInicio > atual ? c.mesInicio : atual) : somaMes(c.mesInicio, c.parcelas - 1);
+      if (fim > ultimo) ultimo = fim;
+    });
+    let centavos = 0;
+    mesesAte(ultimo).forEach(m => preparar(cartao, m).forEach(c => {
+      const fixa = c.tipo === 'fixa' || c.parcelas >= 999;
+      if (fixa && m > atual && m !== c.mesInicio) return;
+      if (!pagoState[c.id + '_' + m]) centavos += Math.round(c.valorParcela * 100);
+    }));
+    return centavos / 100;
+  };
+
+  // Quita de uma vez o que ficou para trás
+  window.pagarAnteriores = async () => {
+    const itens = proximosVencimentos().filter(v => v.mes < mesReal());
+    const total = formatBRL(soma(itens.map(v => v.valor)));
+    if (!await confirmar(`Marcar como pagas ${itens.length} pendências de meses anteriores, somando ${total}? Faça isso só se já foram pagas.`, 'Marcar como pagas')) return;
+    const antes = [{ ...pagoState }, { ...despPagoState }];
+    itens.forEach(({ alvo: [tipo, id, mes] }) => {
+      if (tipo === 'despesa') { despPagoState['D_' + id + '_' + mes] = true; return; }
+      preparar(id, mes).forEach(c => { pagoState[c.id + '_' + mes] = true; });
+      despPagoState[chaveFatura(id, mes)] = true;
+    });
+    guardar();
+    toast('Pendências anteriores marcadas como pagas.', 'ok', 'Desfazer', () => { [pagoState, despPagoState] = antes; guardar(); });
+  };
+
+  function desenharCartoes() {
+    const mes = state.currentMonth;
+    [...($('creditCardsGrid')?.children || [])].forEach((caixa, i) => {
+      const c = state.cartoes[i], acoes = caixa.querySelector('button[onclick^="editCartao"]')?.parentElement;
+      if (!c || !acoes) return;
+      const excedeu = getLimiteComprometido(c.id) - c.limite;
+      const disp = [...caixa.querySelectorAll('span')].find(s => s.textContent.startsWith('Disponível real'));
+      if (disp && excedeu > 0.004) disp.textContent = 'Excedeu o limite em ' + formatBRL(excedeu);
+      const itens = preparar(c.id, mes);
+      if (!itens.length) return;
+      const paga = itens.every(x => pagoState[x.id + '_' + mes]);
+      const falta = soma(itens.filter(x => !pagoState[x.id + '_' + mes]).map(x => x.valorParcela));
+      const rotulo = paga ? '✓ Paga · desfazer' : falta < soma(itens.map(x => x.valorParcela)) - 0.004 ? 'Pagar restante ' + formatBRL(falta) : 'Marcar fatura paga';
+      acoes.style.flexWrap = 'wrap';
+      acoes.prepend(botao(rotulo, (paga ? 'btn-secondary' : 'btn-primary') + ' btn-sm', () => window.togglePagoCartaoDesp(c.id)));
+    });
+  }
+
+  function desenharSituacao() {
+    const mes = state.currentMonth;
+    const contas = getDespesasMes(mes).map(d => [d.valor, !!despPagoState['D_' + d.id + '_' + mes]])
+      .concat(getComprasParaMes(mes).map(c => [c.valorParcela, !!pagoState[c.id + '_' + mes]]));
+    if (!contas.length) return;
+    const pago = soma(contas.filter(x => x[1]).map(x => x[0])), falta = soma(contas.filter(x => !x[1]).map(x => x[0]));
+    $('hero')?.lastElementChild.append(el('div', { style: 'margin-top:6px;color:var(--text-primary)' }, `Já pago: ${formatBRL(pago)} · Falta pagar: ${formatBRL(falta)}`));
+  }
+
+  // Marcações feitas em outro aparelho aparecem ao voltar para o app
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || !currentUser) return;
+    await carregarPrefs(); renderAll();
+  });
+
   // ---------- Liga tudo ao app ----------
   const depois = (nome, fn) => { const original = window[nome]; window[nome] = function (...a) { const r = original.apply(this, a); fn(); return r; }; };
   const carregarOriginal = window.loadState;
   window.loadState = async function () { await carregarOriginal(); try { await carregar(); } catch (e) { console.error(e); } };
-  depois('renderDashboard', desenharDashboard);
+  const tudo = window.renderAll;
+  window.renderAll = () => { sincronizar(); tudo(); };
+  depois('renderCartoes', desenharCartoes);
+  depois('renderDashboard', () => { desenharDashboard(); desenharSituacao(); });
   depois('renderMetas', desenharReserva);
   depois('renderRelatorios', desenharParcelas);
 })();
