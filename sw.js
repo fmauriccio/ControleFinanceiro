@@ -13,3 +13,17 @@ self.addEventListener('fetch', e => {
     }).catch(() => caches.match(e.request).then(r => r || Response.error()))
   );
 });
+
+// Notificações de vencimento
+self.addEventListener('push', e => {
+  let aviso = {};
+  try { aviso = e.data.json(); } catch {}
+  e.waitUntil(self.registration.showNotification(aviso.titulo || 'FamilyFinance', {
+    body: aviso.texto || 'Você tem contas para conferir.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'vencimentos', renotify: true
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(abertas =>
+    abertas.length ? abertas[0].focus() : self.clients.openWindow('/')));
+});
