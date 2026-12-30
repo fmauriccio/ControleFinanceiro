@@ -260,16 +260,39 @@
     if (r.error) throw r.error;
     return r.data;
   }
+  // Lembra a escolha de cada conta neste aparelho: 'sim' reativa sozinho, 'nao' não convida de novo
+  const escolha = () => 'ff_avisos_' + currentUser.id;
+  async function inscrever() {
+    const { chave } = await chamarAvisos('chave');
+    const reg = await navigator.serviceWorker.ready;
+    await (await reg.pushManager.getSubscription())?.unsubscribe();
+    const bytes = Uint8Array.from(atob(chave.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const nova = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+    ok(await sb.from('push_inscricoes').upsert({ endpoint: nova.endpoint, user_id: currentUser.id, inscricao: nova.toJSON() }));
+    localStorage.setItem(escolha(), 'sim');
+  }
+  let tentou = false;
+  async function conviteAvisos() {
+    if (!currentUser || !suportaAviso() || Notification.permission === 'denied') return;
+    const ligado = Notification.permission === 'granted' && !!(await inscricaoAtual());
+    const quer = localStorage.getItem(escolha());
+    if (!ligado && quer === 'sim' && Notification.permission === 'granted' && !tentou) {
+      tentou = true;
+      try { await inscrever(); $('conviteAvisos')?.remove(); return; } catch (e) { console.error(e); }
+    }
+    $('conviteAvisos')?.remove();
+    if (ligado || quer === 'nao') return;
+    const caixa = el('div', { class: 'card bloco', id: 'conviteAvisos' }, el('p', { style: 'margin:0 0 10px' }, 'Quer ser avisado antes de uma conta vencer?'));
+    caixa.append(el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+      botao('Ativar avisos', 'btn-primary btn-sm', async () => { if (await ativarAvisos()) caixa.remove(); }),
+      botao('Agora não', 'btn-secondary btn-sm', () => { localStorage.setItem(escolha(), 'nao'); caixa.remove(); })));
+    $('hero')?.after(caixa);
+  }
   async function ativarAvisos() {
     // o pedido de permissão precisa ser a primeira coisa após o toque (exigência do iPhone)
     if (await Notification.requestPermission() !== 'granted') return toast('Permita as notificações nas configurações do aparelho.');
     try {
-      const { chave } = await chamarAvisos('chave');
-      const reg = await navigator.serviceWorker.ready;
-      await (await reg.pushManager.getSubscription())?.unsubscribe();
-      const bytes = Uint8Array.from(atob(chave.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-      const nova = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
-      ok(await sb.from('push_inscricoes').upsert({ endpoint: nova.endpoint, user_id: currentUser.id, inscricao: nova.toJSON() }));
+      await inscrever();
       toast('Notificações ativadas neste aparelho.', 'ok');
       return true;
     } catch (e) { console.error(e); toast('Não foi possível ativar. Confira a função "avisos" e o 06_notificacoes.sql.'); }
@@ -300,7 +323,7 @@
             toast(r.enviados ? 'Teste enviado.' : 'Nenhum aparelho recebeu. Desative e ative de novo.', r.enviados ? 'ok' : 'erro');
           } catch (e) { console.error(e); toast('Falha ao enviar o teste.'); }
         }),
-        botao('Desativar', 'btn-secondary btn-sm', async () => { await desativarAvisos(); desenhar(); })
+        botao('Desativar', 'btn-secondary btn-sm', async () => { localStorage.setItem(escolha(), 'nao'); await desativarAvisos(); desenhar(); })
       ] : [botao('Ativar neste aparelho', 'btn-primary btn-sm', async () => { await ativarAvisos(); desenhar(); })]));
     };
     desenhar();
@@ -466,7 +489,7 @@
   const tudo = window.renderAll;
   window.renderAll = () => { sincronizar(); tudo(); };
   depois('renderCartoes', desenharCartoes);
-  depois('renderDashboard', () => { desenharDashboard(); desenharSituacao(); });
+  depois('renderDashboard', () => { desenharDashboard(); desenharSituacao(); conviteAvisos().catch(e => console.error(e)); });
   depois('renderMetas', desenharReserva);
   depois('renderRelatorios', desenharParcelas);
 })();
