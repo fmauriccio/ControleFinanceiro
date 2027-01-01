@@ -217,14 +217,16 @@
   }
 
   // ---------- Conta: senha, backup e exclusão ----------
-  const TABELAS = ['membros', 'despesas', 'cartoes', 'compras', 'metas', 'rendas_extras', 'preferencias'];
+  const TABELAS = ['membros', 'despesas', 'cartoes', 'compras', 'metas', 'rendas_extras', 'preferencias', 'vida_metas', 'vida_notas'];
   async function baixarBackup() {
     try {
       const dados = { gerado_em: new Date().toISOString() };
       for (const t of TABELAS) {
         dados[t] = [];
         for (let i = 0; ; i += 1000) {
-          const r = ok(await sb.from(t).select('*').order(t === 'preferencias' ? 'user_id' : 'id').range(i, i + 999));
+          const r = await sb.from(t).select('*').order(t === 'preferencias' ? 'user_id' : t === 'vida_notas' ? 'mes' : 'id').range(i, i + 999);
+          if (r.error && t.startsWith('vida_')) break;   // 07_metas.sql ainda não rodado
+          ok(r);
           dados[t].push(...r.data);
           if (r.data.length < 1000) break;
         }
@@ -353,7 +355,7 @@
   function adicionar() {
     const itens = [['Nova despesa', () => openModalDespesa()], ['Compra no cartão', () => openModalCompra()], ['Importar fatura', () => abrirImportacao()]];
     const pagina = document.querySelector('.page.active')?.id;
-    const extra = { 'page-renda': 'Adicionar renda ou membro', 'page-cartoes': 'Novo cartão', 'page-metas': 'Nova meta' }[pagina];
+    const extra = { 'page-renda': 'Adicionar renda ou membro', 'page-cartoes': 'Novo cartão', 'page-metas': 'Nova meta financeira', 'page-vida': 'Nova meta' }[pagina];
     if (extra) itens.unshift([extra, () => openModalByPage()]);
     const caixa = el('div', { style: 'display:flex;flex-direction:column;gap:10px' });
     const j = janela('Adicionar', caixa);
