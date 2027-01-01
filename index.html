@@ -2940,7 +2940,9 @@ function enterApp() {
   document.getElementById('monthLabel').textContent = getMonthLabel(state.currentMonth);
   cartaoMesView = state.currentMonth;
   document.getElementById('fluxoAnoLabel').textContent = String(fluxoAno);
-  loadState().then(() => renderAll());
+  // Só carrega depois que todos os arquivos js estiverem prontos (cada um busca os seus dados)
+  const scripts = new Promise(r => document.readyState === 'loading' ? addEventListener('DOMContentLoaded', r) : r());
+  scripts.then(() => loadState()).then(() => renderAll());
 }
 
 // INIT
