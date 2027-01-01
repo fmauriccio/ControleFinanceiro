@@ -65,7 +65,7 @@
   PAGE_TITLES.vida = 'Metas';
   const icone = svg('svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
     svg('circle', { cx: 12, cy: 12, r: 9 }), svg('path', { d: 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4' }));
-  itemAntigo.after(el('div', { class: 'nav-item', id: 'nav-vida', onclick: () => showPage('vida') }, el('div', { class: 'icon' }, icone), ' Metas'));
+  itemAntigo.after(el('div', { class: 'nav-item', id: 'nav-vida', onclick: () => { showPage('vida'); carregar().then(desenhar).catch(e => console.error(e)); } }, el('div', { class: 'icon' }, icone), ' Metas'));
   $('page-metas').after(el('div', { class: 'page', id: 'page-vida' }));
 
   // ---------- Regras ----------
